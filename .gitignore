@@ -1,0 +1,25 @@
+bin/
+obj/
+/packages/
+riderModule.iml
+/_ReSharper.Caches/
+# JetBrains Rider
+.idea/
+
+# Local user settings
+*.user
+*.suo
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Test and coverage output
+TestResults/
+*.trx
+coverage/
+coverage.*
+
+# macOS
+.DS_Store

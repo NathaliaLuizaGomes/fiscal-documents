@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FiscalDocuments.Api/FiscalDocuments.Api.csproj" />
+    <Project Path="src/FiscalDocuments.Application/FiscalDocuments.Application.csproj" />
+    <Project Path="src/FiscalDocuments.Domain/FiscalDocuments.Domain.csproj" />
+    <Project Path="src/FiscalDocuments.Infrastructure/FiscalDocuments.Infrastructure.csproj" />
+    <Project Path="src/FiscalDocuments.Worker/FiscalDocuments.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FiscalDocuments.ArchitectureTests/FiscalDocuments.ArchitectureTests.csproj" />
+    <Project Path="tests/FiscalDocuments.IntegrationTests/FiscalDocuments.IntegrationTests.csproj" />
+    <Project Path="tests/FiscalDocuments.UnitTests/FiscalDocuments.UnitTests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="NUnit" />
+    <PackageReference Include="NUnit.Analyzers" />
+    <PackageReference Include="NUnit3TestAdapter" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="NUnit.Framework" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FiscalDocuments.Domain\FiscalDocuments.Domain.csproj" />
+    <ProjectReference Include="..\..\src\FiscalDocuments.Application\FiscalDocuments.Application.csproj" />
+    <ProjectReference Include="..\..\src\FiscalDocuments.Infrastructure\FiscalDocuments.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\FiscalDocuments.Api\FiscalDocuments.Api.csproj" />
+    <ProjectReference Include="..\..\src\FiscalDocuments.Worker\FiscalDocuments.Worker.csproj" />
+  </ItemGroup>
+
+</Project>
