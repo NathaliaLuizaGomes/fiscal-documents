@@ -1,6 +1,101 @@
+using FiscalDocuments.Api.Errors;
+using FiscalDocuments.Api.Health;
+using FiscalDocuments.Api.Security;
+using FiscalDocuments.Application;
+using FiscalDocuments.Application.Abstractions.Security;
+using FiscalDocuments.Infrastructure;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.OpenApi;
+
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddControllers();
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+
+var connectionString = builder.Configuration.GetConnectionString("FiscalDocuments");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException("The FiscalDocuments database connection string is required.");
+}
+
+builder.Services.AddApplication();
+builder.Services.AddInfrastructure(connectionString);
+builder.Services.AddApiKeySecurity(builder.Configuration);
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentActor, HttpContextCurrentActor>();
+builder.Services.AddControllers()
+    .ConfigureApiBehaviorOptions(options =>
+        options.InvalidModelStateResponseFactory = context =>
+            new BadRequestObjectResult(HttpProblemDetails.ForValidation(
+                context.HttpContext.Request.Path.Value,
+                context.HttpContext.TraceIdentifier)));
+builder.Services.AddProblemDetails(options =>
+    options.CustomizeProblemDetails = HttpProblemDetails.Customize);
+builder.Services.AddExceptionHandler<ApiExceptionHandler>();
+builder.Services.AddHealthChecks()
+    .AddCheck(
+        "process",
+        () => HealthCheckResult.Healthy(),
+        tags: ["live"])
+    .AddCheck<PostgreSqlReadinessHealthCheck>(
+        "postgresql",
+        failureStatus: HealthStatus.Unhealthy,
+        tags: ["ready"],
+        timeout: TimeSpan.FromSeconds(3));
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.SwaggerDoc("v1", new OpenApiInfo
+    {
+        Title = "Fiscal Documents API",
+        Version = "v1",
+        Description = "REST API for Brazilian fiscal documents."
+    });
+    options.AddSecurityDefinition(ApiKeyAuthenticationDefaults.Scheme, new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.ApiKey,
+        Name = ApiKeyAuthenticationDefaults.HeaderName,
+        In = ParameterLocation.Header,
+        Description = "Informe a API Key fornecida pelo administrador do serviço."
+    });
+    options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecuritySchemeReference(ApiKeyAuthenticationDefaults.Scheme, document)] = []
+    });
+});
 
 var app = builder.Build();
+
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI(options => options.ConfigObject.PersistAuthorization = false);
+}
+
+app.UseAuthentication();
+app.UseAuthorization();
+
+var healthResponseWriter = static (HttpContext context, HealthReport report) =>
+    context.Response.WriteAsJsonAsync(
+        new { status = report.Status.ToString() },
+        cancellationToken: context.RequestAborted);
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("live"),
+    ResponseWriter = healthResponseWriter
+}).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = healthResponseWriter
+}).AllowAnonymous();
 app.MapControllers();
 app.Run();
+
+public partial class Program
+{
+}

@@ -1,6 +1,6 @@
 # ADR 0002: Casos de uso, CQRS e contratos de persistência da Application
 
-- **Status:** Aceito para a Application, com risco de manutenção da dependência e licenciamento do código próprio pendente; validação real da infraestrutura e contratos HTTP permanecem pendentes.
+- **Status:** Aceito para a Application, com risco de manutenção da dependência e licenciamento do código próprio pendente; a fundação HTTP foi adotada no ADR 0008 e os endpoints de negócio permanecem pendentes.
 - **Data:** 2026-12-21
 
 ## Contexto e decisão
@@ -9,7 +9,7 @@ A decisão original utilizava classes de Use Case diretas, sem MediatR ou mediat
 
 São três contratos de persistência específicos: leitura (`IFiscalDocumentReadStore`), ingestão (`IFiscalDocumentIngestionStore`) e operações administrativas (`IFiscalDocumentAdministrativeStore`). As operações transacionais são métodos orientados ao caso de uso, não uma Unit of Work genérica. Os modelos de leitura não expõem entidades nem incluem XML; detalhes incluem versão opaca e dados cadastrais atuais, mas não incluem identidade nem hash.
 
-Os resultados esperados usam `ApplicationResult<T>` com códigos estáveis e sem mensagens que contenham dados fiscais. Falhas inesperadas e cancelamento não são convertidos em sucesso nem em erro de negócio. Na API futura, `InvalidInput` será 400, conteúdo vazio 400, tamanho excedido 413, XML inválido ou tipo não suportado 400, documento inexistente 404, identidade conflitante 409, sucesso de ingestão 201, reenvio 200, consultas 200, atualização 200 ou 204 e exclusão 204. Concorrência será 409 ou 412 conforme o contrato HTTP; autenticação/autorização serão 401/403. `TimestampNotIncreasing` exige decisão específica na API, não deve ser identificado falsamente como conflito de concorrência. A tradução para ProblemDetails não está implementada.
+Os resultados esperados usam `ApplicationResult<T>` com códigos estáveis e sem mensagens que contenham dados fiscais. Falhas inesperadas e cancelamento não são convertidos em sucesso nem em erro de negócio. A fundação HTTP do ADR 0008 implementa Problem Details e o mapeamento dos resultados conhecidos: `InvalidInput`, conteúdo vazio, XML inválido e tipo não suportado 400; tamanho excedido 413; documento inexistente 404; identidade conflitante 409; conflito de versão 412; sucesso de ingestão 201; reenvio idempotente 200; consultas 200; atualização 200 e exclusão 204. Autenticação/autorização serão 401/403 quando a proposta específica for aprovada e implementada. `TimestampNotIncreasing` permanece deliberadamente sem mapeamento: o Handler retorna esse resultado quando o relógio do servidor não avança além de `UpdatedAt`; sua semântica e recuperabilidade precisam ser avaliadas antes de definir status. Os endpoints de negócio ainda não estão expostos.
 
 ## Ingestão e XML
 
@@ -29,7 +29,7 @@ Filtros operam sobre os campos cadastrais **atuais**: intervalo de emissão por 
 
 ## Atualização, auditoria e concorrência
 
-O request contém todos os campos administrativos do PUT; `null` nos opcionais significa remoção. A futura API deverá validar presença versus `null` antes de construir o request, quando necessário. O motivo obrigatório é aparado e limitado a 500 caracteres. O responsável vem exclusivamente de `ICurrentActor`, cuja implementação futura deve usar um contexto autenticado confiável. Essa interface não implementa autenticação ou autorização; a API precisará da política `FiscalDocuments.Write` ou equivalente.
+O request contém todos os campos administrativos do PUT; `null` nos opcionais significa remoção. A futura API deverá validar presença versus `null` antes de construir o request, quando necessário. O motivo obrigatório é aparado e limitado a 500 caracteres. O responsável vem exclusivamente de `ICurrentActor`, adaptado ao principal HTTP autenticado e sem valor para requisições anônimas. Essa interface não implementa autenticação ou autorização; a API precisará da política `FiscalDocuments.Write` ou equivalente.
 
 A leitura de detalhes expõe uma versão opaca. Atualização e exclusão exigem a versão lida pelo cliente; uma divergência detectada antes da mutação retorna conflito. A persistência deverá comparar a mesma versão atomicamente no commit, devolver uma nova versão após atualizar e retornar conflito se outra operação vencer a corrida. Não se usa `UpdatedAt` como token, nem retry automático que sobrescreva alterações alheias.
 
@@ -51,11 +51,11 @@ Na futura implementação EF Core 10/Npgsql deverão ser verificadas materializa
 
 **Evolução da fase 3A:** a estrutura EF Core/Npgsql e a migration foram modeladas conforme o ADR 0003, com modelos separados, reconstituição explícita do agregado e timestamps em ticks UTC para preservar precisão e offset. Com aprovação específica, foram restringidos NUL e UTF-16 malformado nos campos documentados naquele ADR. Os contratos dos stores não mudaram nessa fase.
 
-**Evolução das fases 3B e 3B.1:** os três contratos têm implementações na Infrastructure, com gravações transacionais e concorrência otimista projetadas conforme o ADR 0003. Foi aprovada a remoção transacional dos eventos pendentes na exclusão; eventos processados permanecem. Na 3B.1, a assinatura de exclusão foi simplificada para remover ator e instante não utilizados pela persistência, mantendo a validação do ator na Application. Comportamento real do PostgreSQL, atomicidade e concorrência ainda aguardam a fase 3C.
+**Evolução das fases 3B e 3B.1:** os três contratos têm implementações na Infrastructure, com gravações transacionais e concorrência otimista projetadas conforme o ADR 0003. Foi aprovada a remoção transacional dos eventos pendentes na exclusão; eventos processados permanecem. Na 3B.1, a assinatura de exclusão foi simplificada para remover ator e instante não utilizados pela persistência, mantendo a validação do ator na Application. Os cenários PostgreSQL exercitados posteriormente estão delimitados no ADR 0003.
 
 ## Consequências e limitações
 
-- A Application define orquestração e contratos; os stores e a persistência da Outbox estão implementados na Infrastructure. Parsers, publicação, consumidores e autorização concreta ainda não estão implementados.
+- A Application define orquestração e contratos; os stores e a persistência da Outbox estão implementados na Infrastructure. Parsing XML, publicação e consumo assíncronos foram implementados nas fases posteriores. Endpoints HTTP de negócio e autorização concreta continuam pendentes.
 - Fakes verificam a reação aos contratos; não comprovam concorrência, atomicidade ou SQL em PostgreSQL. Testcontainers deverá validar integrações reais posteriormente.
 - Modelos com dados sensíveis evitam representações textuais automáticas. Nenhum XML ou identificador é colocado em erros de negócio.
 - A aplicação só pode garantir isolamento de buffers sob os contratos descritos; dependências devem respeitar a propriedade dos bytes.
@@ -75,7 +75,7 @@ A integração foi inicialmente implementada com MediatR 15.0.0, disponível sob
 
 - `IngestFiscalDocumentCommand`, `UpdateFiscalDocumentCommand` e `DeleteFiscalDocumentCommand` representam operações de escrita; `GetFiscalDocumentByIdQuery` e `ListFiscalDocumentsQuery` representam leituras.
 - Um Handler por operação implementa diretamente a lógica, sem Use Cases intermediários, preservando as validações, resultados e fronteiras de persistência anteriores. Os arquivos permanecem organizados por funcionalidade; requests potencialmente sensíveis possuem `ToString()` seguro, o que não impede serialização de propriedades.
-- `AddApplication()` registra o MediatR, descobre os Handlers no assembly, registra `ObservabilityBehavior<,>`, logging e o `TimeProvider.System` padrão, sem substituir um `TimeProvider` já registrado. Os futuros composition roots deverão fornecer `IFiscalDocumentReadStore`, `IFiscalDocumentIngestionStore`, `IFiscalDocumentAdministrativeStore`, `IFiscalDocumentXmlProcessor` e `ICurrentActor`. A futura API poderá enviar operações por `ISender`.
+- `AddApplication()` registra o MediatR, descobre os Handlers no assembly, registra `ObservabilityBehavior<,>`, logging e o `TimeProvider.System` padrão, sem substituir um `TimeProvider` já registrado. O composition root da API registra `AddApplication()` e `AddInfrastructure()`; endpoints futuros enviarão operações por `ISender`. A API registra `ICurrentActor` como adaptador scoped ao principal HTTP autenticado; sem autenticação configurada ou identidade autenticada, `ActorId` é nulo. O gate para autenticação permanece separado.
 - O behavior chama o próximo elemento uma vez, mede tempo monotônico e registra nome do tipo, duração e categoria de resultado. Falhas esperadas são reconhecidas por `IApplicationResult`; exceções e cancelamentos são propagados. Não registra objetos, conteúdo, identificadores, mensagens ou exceções.
 - Domain permanece independente do MediatR. `FiscalDocumentIngested` permanece um contrato separado, e o contrato de ingestão continua exigindo gravação atômica de documento, XML e evento.
 - Os testes de lógica chamam Handlers diretamente. Testes de integração em memória verificam resolução, envio e comportamento do pipeline com doubles, sem alegar garantias do banco. Testes de arquitetura verificam referências dos assemblies e a independência do evento em relação a `INotification`.

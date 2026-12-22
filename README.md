@@ -1,6 +1,6 @@
 # FiscalDocuments
 
-Projeto de desafio técnico para uma API de documentos fiscais brasileiros. A solução inclui uma modelagem inicial de persistência EF Core/PostgreSQL e infraestrutura local de PostgreSQL e RabbitMQ; a API ainda não integra esses serviços.
+Projeto de desafio técnico para uma API de documentos fiscais brasileiros. A solução usa EF Core/PostgreSQL e RabbitMQ para persistência e processamento assíncrono. A API já registra Application e Infrastructure e oferece a fundação HTTP; os endpoints de documentos serão implementados nas etapas seguintes da Fase 6.
 
 ## Sistemas operacionais e pré-requisitos
 
@@ -15,7 +15,7 @@ As versões de SDK e os manifests das imagens foram verificados, mas a execuçã
 ## Infraestrutura
 
 - **PostgreSQL 17**: banco relacional para os dados do projeto. Oferece transações, restrições de integridade e índices adequados para consultas e dados estruturados, além de integração madura com o ecossistema .NET.
-- **RabbitMQ 4.x com Management Plugin**: broker para as necessidades futuras de processamento assíncrono e administração local.
+- **RabbitMQ 4.x com Management Plugin**: broker para publicação confiável, despacho da Outbox e consumo idempotente; a API grava eventos na Outbox sem depender da disponibilidade imediata do broker.
 
 As imagens oficiais selecionadas são `postgres:17.12-bookworm` e `rabbitmq:4.4.2-management-alpine`. Os manifests dessas tags incluem `linux/amd64` e `linux/arm64/v8`; o Compose não fixa uma arquitetura. Essa compatibilidade foi confirmada pela inspeção dos manifests do registry em 2026-12-21. Isso não equivale a uma execução testada em cada plataforma.
 
@@ -38,6 +38,65 @@ if (-not (Test-Path -LiteralPath .env)) {
 ```
 
 Se `.env` já existir, não o sobrescreva. Edite-o localmente e substitua os placeholders por senhas fortes, aleatórias e diferentes, por exemplo, geradas por um gerenciador de senhas. O arquivo contém credenciais locais e não deve ser versionado.
+
+## API REST — fundação HTTP e autenticação (Fases 6A e 6A.1)
+
+A API registra `AddApplication()` e `AddInfrastructure()` usando `ConnectionStrings__FiscalDocuments`, fornecida pelo ambiente. Ela não carrega `.env` diretamente, não aplica migrations no startup e não registra Publisher, Dispatcher ou Consumer. O PostgreSQL precisa estar acessível; `/health/ready` retorna indisponível se houver migrations pendentes ou faltar alguma tabela esperada. A prontidão não depende do RabbitMQ.
+
+Nesta etapa estão disponíveis `GET /health/live`, `GET /health/ready` e Swagger UI em `/swagger` somente no ambiente `Development`. **Nenhum endpoint de negócio fiscal está exposto ainda.** A API exige configuração válida de duas API Keys distintas antes de iniciar. A política padrão exige autenticação para novos endpoints; health checks são explicitamente anônimos. Liveness não acessa dependências e as respostas de health check não divulgam detalhes do banco.
+
+Configure a connection string externamente com valores locais autorizados e execute:
+
+**Bash (macOS/Linux):**
+
+```bash
+export ConnectionStrings__FiscalDocuments='Host=127.0.0.1;Port=5432;Database=<database>;Username=<user>;Password=<secret>'
+export ApiKeyAuthentication__OperationalKey='<base64-44-character-random-key>'
+export ApiKeyAuthentication__AdministrativeKey='<different-base64-44-character-random-key>'
+dotnet run --project src/FiscalDocuments.Api/FiscalDocuments.Api.csproj
+```
+
+**PowerShell:**
+
+```powershell
+$env:ConnectionStrings__FiscalDocuments = 'Host=127.0.0.1;Port=5432;Database=<database>;Username=<user>;Password=<secret>'
+$env:ApiKeyAuthentication__OperationalKey = '<base64-44-character-random-key>'
+$env:ApiKeyAuthentication__AdministrativeKey = '<different-base64-44-character-random-key>'
+dotnet run --project src/FiscalDocuments.Api/FiscalDocuments.Api.csproj
+```
+
+Substitua os placeholders localmente; não salve credenciais em arquivos versionados, comandos registrados ou documentação. O perfil local existente usa a porta `5112`. O Swagger interativo fica restrito ao ambiente `Development`.
+
+### API Key e autorização
+
+Configure externamente `ApiKeyAuthentication__OperationalKey` e `ApiKeyAuthentication__AdministrativeKey` (o `__` representa `:` na configuração .NET). Cada valor precisa ser Base64 canônico de exatamente 32 bytes, portanto 44 caracteres. O formato permite validar comprimento e decodificação, mas **não comprova a entropia da origem**: gere ambas as chaves independentemente com um gerador criptográfico e mantenha-as distintas. Exemplo de geração local:
+
+**Bash (macOS/Linux):**
+
+```bash
+openssl rand -base64 32
+```
+
+**PowerShell:**
+
+```powershell
+[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+```
+
+Defina os valores no ambiente ou em um secret manager; a aplicação não fornece chaves padrão e falha no startup se uma chave estiver ausente, inválida ou duplicada. Não coloque chaves reais em `.env`, `appsettings*.json`, linha de comando, repositório, query string ou cookies.
+
+Esta versão aceita uma chave por perfil; a rotação requer atualizar a configuração externa e reiniciar/reimplantar o serviço. Não há sobreposição temporária de chaves nem revogação individual por operador.
+
+| Perfil identificado pelo servidor | Policies |
+|---|---|
+| Operacional | `FiscalDocuments.Read`, `FiscalDocuments.Ingest` |
+| Administrativo | `FiscalDocuments.Read`, `FiscalDocuments.Ingest`, `FiscalDocuments.Write` |
+
+Envie a credencial exclusivamente no header `X-Api-Key`. Credenciais vazias, inválidas, longas demais ou em headers repetidos são recusadas; comparações usam digests SHA-256 de tamanho fixo e `FixedTimeEquals`. Isso reduz diferenças óbvias de comparação, mas não representa garantia absoluta contra todos os ataques de timing. Respostas de autenticação inválida são 401 com `WWW-Authenticate: ApiKey`; uma identidade válida sem policy exigida recebe 403. As respostas não refletem chaves ou motivos internos.
+
+`ICurrentActor` recebe um identificador estável definido pelo servidor, como `fiscal-documents:operational`, nunca a chave ou identidade de headers do cliente. Uma chave compartilhada identifica um cliente/perfil, não uma pessoa; auditoria individual exige credenciais por operador ou mecanismo de identidade mais completo. O adaptador retorna `null` para principal anônimo.
+
+No Swagger de Development, use **Authorize** e informe a chave temporariamente. A autorização não é persistida pelo Swagger UI, mas permanece acessível ao contexto JavaScript da página enquanto estiver em uso. Não use Swagger em conexão HTTP não confiável. Ambientes reais exigem HTTPS, rotação e gestão segura de segredos, controles de rede e monitoramento. Um repositório público não significa que a aplicação esteja publicamente acessível: esta implementação não fornece identidade individual, não torna a API pronta para exposição irrestrita à internet e não representa declaração de conformidade integral com a LGPD.
 
 ### Quick Start: migrations locais
 
@@ -108,11 +167,11 @@ dotnet ef migrations script --project src/FiscalDocuments.Infrastructure --start
 dotnet ef migrations has-pending-model-changes --project src/FiscalDocuments.Infrastructure --startup-project src/FiscalDocuments.Infrastructure
 ```
 
-Uma connection string autorizada poderá ser fornecida externamente por `ConnectionStrings__FiscalDocuments`; a aplicação .NET não carrega `.env` diretamente. Os scripts obtêm os valores efetivos usando `docker compose config --environment`, sem exibi-los, e limpam um eventual override de `ConnectionStrings__FiscalDocuments` para não desviar do banco definido pela configuração Compose local. Não inclua credenciais em arquivos versionados, argumentos registrados ou logs. A API e o Worker não aplicam migrations automaticamente; as fixtures de testes as aplicam somente em containers descartáveis. Antes de aplicar migrations fora do banco local pretendido, confirme o destino e revise o SQL. A API não registra o contexto; o Worker registra a Infrastructure quando Dispatcher ou Consumer está habilitado.
+Uma connection string autorizada poderá ser fornecida externamente por `ConnectionStrings__FiscalDocuments`; a aplicação .NET não carrega `.env` diretamente. Os scripts obtêm os valores efetivos usando `docker compose config --environment`, sem exibi-los, e limpam um eventual override de `ConnectionStrings__FiscalDocuments` para não desviar do banco definido pela configuração Compose local. Não inclua credenciais em arquivos versionados, argumentos registrados ou logs. A API e o Worker não aplicam migrations automaticamente; a API registra `FiscalDocumentsDbContext` e os stores scoped, enquanto o Worker registra a Infrastructure quando Dispatcher ou Consumer está habilitado. As fixtures de testes aplicam migrations somente em containers descartáveis. Antes de aplicar migrations fora do banco local pretendido, confirme o destino e revise o SQL.
 
 O modelo, as restrições, os trade-offs de precisão, os controles de segurança e os cenários validados com PostgreSQL real estão no [ADR 0003](docs/adr/0003-postgresql-persistence-and-ef-core-modeling.md). Os testes de metadados e mapeamentos sem banco continuam distintos dos testes PostgreSQL.
 
-Os stores fiscais da Application são registráveis por `AddInfrastructure`; a API ainda não os configura. Quando Dispatcher ou Consumer está habilitado, o Worker registra Infrastructure e seus stores scoped. Testes PostgreSQL exercitam consultas, concorrência, rollback, integridade e idempotência nos cenários descritos nos ADRs 0003, 0006 e 0007; não demonstram comportamento sob todas as falhas ou cargas.
+Os stores fiscais da Application são registrados por `AddInfrastructure` no composition root da API e, quando Dispatcher ou Consumer está habilitado, pelo Worker. Testes PostgreSQL exercitam consultas, concorrência, rollback, integridade e idempotência nos cenários descritos nos ADRs 0003, 0006 e 0007; não demonstram comportamento sob todas as falhas ou cargas.
 
 ### Publicação RabbitMQ
 
@@ -163,7 +222,7 @@ dotnet run --no-launch-profile --project src/FiscalDocuments.Api/FiscalDocuments
 dotnet run --no-launch-profile --project src/FiscalDocuments.Worker/FiscalDocuments.Worker.csproj
 ```
 
-A porta `5112` é somente o padrão de desenvolvimento da API e pode ser alterada no argumento `--urls`. A API continua sem integração com PostgreSQL/RabbitMQ. O Worker inicia sem conexões enquanto Dispatcher e Consumer permanecerem desabilitados; cada serviço requer as configurações descritas acima e uma migration aplicada previamente por processo controlado.
+A porta `5112` é somente o padrão de desenvolvimento da API e pode ser alterada no argumento `--urls`. A API usa PostgreSQL para atender à fundação HTTP e não se conecta ao RabbitMQ; ainda não expõe operações sobre documentos fiscais. O Worker inicia sem conexões enquanto Dispatcher e Consumer permanecerem desabilitados; cada serviço requer as configurações descritas acima e uma migration aplicada previamente por processo controlado.
 
 Para interromper os containers sem apagar os dados (Bash ou PowerShell), execute:
 
@@ -175,7 +234,9 @@ Também é possível executar `docker compose down`: isso remove containers e a 
 
 ## Roadmap para integração local final
 
-A Fase 5D validou o pipeline assíncrono integrado. A Fase 5D.1 comprovou a reconexão RabbitMQ e a recuperação após indisponibilidade de conectividade PostgreSQL mantendo cada Worker ativo e o endpoint estável, sem alterações de produção, schema, contratos, dependências ou topologia. O teste de PostgreSQL por trigger continua sendo evidência separada de rollback transacional injetado. Esses testes não simulam crash físico, falha de disco ou perda permanente do broker. O descarte do publisher continua sem garantia de término dentro do `ShutdownTimeout`; a limpeza não é abandonada para simular cumprimento do prazo. Com prefetch 1, uma falha persistente ao confirmar a quarentena ainda pode bloquear uma instância do Consumer. Permanecem pendentes: implementar API REST e Swagger; avaliar a página de upload; adicionar serviço dedicado de migrations ao Docker Compose; integrar API e Worker ao sucesso das migrations e aos health checks do PostgreSQL e RabbitMQ; concluir Quick Start com `docker compose up --build`; validar o script PowerShell e um clone limpo, com banco vazio e reinicialização preservando dados; implementar testes end-to-end HTTP; e concluir a revisão da entrega final. O endpoint interno de alteração administrativa deverá manter a finalidade, os campos mutáveis/imutáveis, política provisória `FiscalDocuments.Write` e documentação detalhada já definidas neste repositório. A Fase 6 não foi iniciada e aguarda aprovação explícita.
+A Fase 5D validou o pipeline assíncrono integrado. A Fase 5D.1 comprovou a reconexão RabbitMQ e a recuperação após indisponibilidade de conectividade PostgreSQL mantendo cada Worker ativo e o endpoint estável, sem alterações de produção, schema, contratos, dependências ou topologia. O teste de PostgreSQL por trigger continua sendo evidência separada de rollback transacional injetado. Esses testes não simulam crash físico, falha de disco ou perda permanente do broker. O descarte do publisher continua sem garantia de término dentro do `ShutdownTimeout`; a limpeza não é abandonada para simular cumprimento do prazo. Com prefetch 1, uma falha persistente ao confirmar a quarentena ainda pode bloquear uma instância do Consumer.
+
+A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks PostgreSQL, Swagger inicial e testes `WebApplicationFactory`. A Fase 6A.1 adicionou API Key, policies Read/Ingest/Write, fallback autenticado, health checks anônimos e integração Swagger; **a API ainda não expõe endpoints de negócio**. Permanecem no roadmap: 6B ingestão/upload; 6C consultas; 6D atualização e exclusão; 6E documentação completa dos endpoints; 6F consolidação HTTP; avaliar a Demo UI; adicionar serviço dedicado de migrations ao Docker Compose; integrar API e Worker ao sucesso das migrations e aos health checks de infraestrutura; concluir Quick Start com `docker compose up --build`; validar o script PowerShell e um clone limpo; e concluir a revisão da entrega. A atualização administrativa deverá manter os campos mutáveis/imutáveis, motivo obrigatório, ETag/If-Match e política `FiscalDocuments.Write`, conforme documentado neste repositório.
 
 ### Roadmap de testes de carga
 
@@ -183,7 +244,7 @@ Os testes de arquitetura NUnit já estão implementados. Após disponibilizar a 
 
 ## Processamento XML
 
-O processador da Infrastructure está integrado ao caso de uso de ingestão e disponível em `AddInfrastructure`. A API não o configura; o Worker registra a Infrastructure quando Dispatcher ou Consumer está habilitado. O Consumer usa o processador para gerar o resumo do XML original; o Worker não recebe uploads nem executa o caso de uso HTTP de ingestão. Os perfis implementados são subconjuntos para extração:
+O processador da Infrastructure está integrado ao caso de uso de ingestão e disponível em `AddInfrastructure`. A API registra a Infrastructure, mas ainda não expõe ingestão; o Worker também a registra quando Dispatcher ou Consumer está habilitado. O Consumer usa o processador para gerar o resumo do XML original; o Worker não recebe uploads nem executa o caso de uso HTTP de ingestão. Os perfis implementados são subconjuntos para extração:
 
 | Tipo | Perfis e namespace |
 |---|---|
@@ -199,8 +260,8 @@ A leitura proíbe DTD e resolução externa, limita caracteres, profundidade e q
 
 Na NFS-e nacional 1.01, `IssuedAt` utiliza `infNFSe/dhProc` como aproximação aprovada: o XSD o descreve como instante de validação da DPS e geração da NFS-e, não como um campo denominado data de emissão. `infDPS/dhEmi` é a emissão da declaração, não da nota. Os filtros por emissão usam `dhProc` nesse perfil.
 
-Os perfis suportados, erros e essa aproximação temporal deverão ser documentados no Swagger quando a API de ingestão for implementada. O processamento não depende de comunicação com a SEFAZ.
+Os perfis suportados, erros e essa aproximação temporal deverão ser documentados no Swagger na etapa da API de ingestão (6E). O processamento não depende de comunicação com a SEFAZ.
 
 ## Segurança e produção
 
-Esta configuração é destinada exclusivamente ao desenvolvimento local: credenciais são carregadas do `.env`, portas são vinculadas ao loopback e volumes locais preservam dados entre execuções. Isso não substitui controles de produção. Um ambiente produtivo requer, entre outros aspectos, gestão segura de segredos, rede e TLS apropriados, controle de acesso, backups testados, monitoramento, política de atualização e planejamento de alta disponibilidade.
+Esta configuração de infraestrutura é destinada exclusivamente ao desenvolvimento local: credenciais de PostgreSQL/RabbitMQ são carregadas do `.env`, portas são vinculadas ao loopback e volumes locais preservam dados entre execuções. As API Keys são sempre fornecidas por configuração externa e não devem ser colocadas no `.env` versionado ou em arquivos de aplicação. Isso não substitui controles de produção. Um ambiente produtivo requer, entre outros aspectos, gestão segura de segredos, rede e TLS apropriados, controle de acesso, backups testados, monitoramento, política de atualização e planejamento de alta disponibilidade.

@@ -76,7 +76,7 @@ O plano original da fase 3C previa os cenários abaixo. A validação efetivamen
 
 ## Evolução: stores da fase 3B
 
-`FiscalDocumentIngestionStore`, `FiscalDocumentReadStore` e `FiscalDocumentAdministrativeStore` implementam os contratos específicos da Application e são registrados como scoped por `AddInfrastructure`. Não há configuração definitiva da API, parser, publisher, consumer ou aplicação automática de migration.
+`FiscalDocumentIngestionStore`, `FiscalDocumentReadStore` e `FiscalDocumentAdministrativeStore` implementam os contratos específicos da Application e são registrados como scoped por `AddInfrastructure`. A partir da fase 6A, a API registra `AddApplication()` e `AddInfrastructure()` em seu composition root, sem aplicar migrations automaticamente. A API ainda não expõe os endpoints fiscais; parser, publisher e consumer são executados nos componentes e hosts descritos nos ADRs 0004–0007.
 
 ### Ingestão e Outbox
 

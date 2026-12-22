@@ -1,7 +1,9 @@
 # ADR 0005: Publicação confiável de eventos no RabbitMQ
 
-- **Status:** Aceito para o publisher; Dispatcher e Consumer permanecem pendentes.
+- **Status:** Aceito. Publisher decidido neste ADR; Dispatcher e Consumer foram implementados posteriormente conforme os ADRs 0006 e 0007.
 - **Data:** 2026-12-22
+
+Este ADR preserva a decisão original do publisher. As afirmações sobre Dispatcher e Consumer como componentes futuros descrevem o estado da decisão inicial; a situação atual e as validações posteriores estão registradas nos ADRs 0006 e 0007.
 
 ## Decisão e dependências
 
@@ -13,11 +15,11 @@ Testes reais usam `Testcontainers.RabbitMq` **4.17.0**, MIT, apenas no projeto d
 
 ## Responsabilidades e contrato
 
-`RabbitMqEventPublisher` pertence à Infrastructure e publica explicitamente `FiscalDocumentIngested`; não expõe tipos RabbitMQ à Application ou ao Domain. Não foi criada uma porta na Application sem um Dispatcher ou caso de uso que a consuma. O registro opt-in `AddRabbitMqPublishing` valida e copia as opções, mas não abre conexão; API e Worker não o configuram.
+`RabbitMqEventPublisher` pertence à Infrastructure e publica explicitamente `FiscalDocumentIngested`; não expõe tipos RabbitMQ à Application ou ao Domain. A Application não recebeu uma abstração RabbitMQ: o Dispatcher usa seus contratos de Outbox e a implementação concreta do publisher. O registro opt-in `AddRabbitMqPublishing` valida e copia as opções, mas não abre conexão; o Worker o configura somente quando o Dispatcher está habilitado. A API não o registra.
 
-O serializador é compartilhado com o mapper da Outbox para preservar o contrato `fiscal_document_ingested`: `eventId` e `documentId` UUID, `documentType` numérico, `occurredAt` ISO 8601 UTC e `eventVersion` inteiro. O `eventId` original também é o `message-id` AMQP. A mensagem tem `type`, `content-type: application/json`, `content-encoding: utf-8` e delivery mode persistente. O cliente acrescenta um header de sequência para rastrear confirmações e retornos. O payload não inclui XML ou identificadores fiscais.
+O serializador é compartilhado com o mapper da Outbox para preservar o contrato `fiscal_document_ingested`: `eventId` e `documentId` UUID, `documentType` numérico, `occurredAt` ISO 8601 UTC e `eventVersion` inteiro. O `eventId` original também é o `message-id` AMQP. A mensagem tem `type`, `content-type: application/json`, `content-encoding: utf-8` e delivery mode persistente. O cliente acrescenta um header de sequência para rastrear confirmações e retornos. O payload não inclui XML ou identificadores fiscais. O Dispatcher lê o evento persistido e mantém esse contrato, conforme detalhado no ADR 0006.
 
-Testes usam um payload sintético no formato anterior e desserialização explícita compatível com camelCase para verificar a preservação dos campos; um deles publica o evento convertido em broker descartável. Isso demonstra compatibilidade do formato, não leitura automática: ainda não há leitor da Outbox, e o futuro Dispatcher deverá converter o payload persistido para o contrato tipado sem alterar o identificador.
+Testes usam payloads sintéticos e desserialização explícita compatível com camelCase para verificar a preservação dos campos; testes com broker descartável publicam o evento convertido. Os testes do Dispatcher e do fluxo integrado Outbox/RabbitMQ estão descritos nos ADRs 0006 e 0007.
 
 ## Topologia e configuração
 
@@ -37,7 +39,7 @@ A recuperação automática do cliente está desabilitada. Recursos são descart
 
 Se o descarte de canal ou conexão falhar, um aviso sem detalhes da exceção é registrado e a referência é mantida para nova tentativa de limpeza. Uma falha de limpeza não mascara cancelamento nem resultado indeterminado; antes de publicar novamente, a limpeza pendente deve ser concluída. A liberação efetiva não pode ser garantida enquanto o descarte continuar falhando.
 
-O futuro Dispatcher deverá coordenar a Outbox, retries limitados e reconciliação de resultados indeterminados. Mesmo com um Dispatcher correto, a confirmação seguida de falha antes da atualização da Outbox pode causar duplicatas: a entrega será projetada para **at-least-once**, não exactly-once. O futuro Consumer precisa de idempotência persistente. Nenhum Dispatcher, polling, alteração de status da Outbox, Consumer, Inbox, retry queue ou DLQ foi implementado nesta fase.
+O Dispatcher coordena a Outbox, retries e resultados indeterminados conforme o ADR 0006. A confirmação seguida de falha antes da atualização da Outbox ainda pode causar duplicatas: a entrega é **at-least-once**, não exactly-once. O Consumer usa Inbox transacional para idempotência conforme o ADR 0007. Essas implementações posteriores não alteram a decisão original do publisher nem garantem processamento exactly-once.
 
 ## Validação e limites
 
