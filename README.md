@@ -39,6 +39,26 @@ if (-not (Test-Path -LiteralPath .env)) {
 
 Se `.env` já existir, não o sobrescreva. Edite-o localmente e substitua os placeholders por senhas fortes, aleatórias e diferentes, por exemplo, geradas por um gerenciador de senhas. O arquivo contém credenciais locais e não deve ser versionado.
 
+### Quick Start: migrations locais
+
+Depois de configurar o `.env`, confirme que o PostgreSQL local é o destino pretendido. Inicie somente o serviço necessário e aplique as migrations pendentes:
+
+**Bash (macOS/Linux):**
+
+```bash
+docker compose up -d postgres
+bash scripts/migrate.sh
+```
+
+**PowerShell (Windows):**
+
+```powershell
+docker compose up -d postgres
+.\scripts\migrate.ps1
+```
+
+Os scripts resolvem as variáveis pelas regras do Docker Compose (`.env` e eventuais overrides do ambiente), usam o `dotnet-ef` do manifesto local e não colocam credenciais nos argumentos nem na saída. O processo é repetível: `dotnet ef database update` aplica somente migrations ainda não registradas no histórico do banco. Os scripts não iniciam a API ou o Worker e não executam migrations automaticamente no startup. Para outros destinos, a factory de design-time continua aceitando `ConnectionStrings__FiscalDocuments`; o uso direto deve indicar explicitamente o ambiente autorizado.
+
 Valide e inicie a infraestrutura (os comandos são iguais no Bash e no PowerShell):
 
 ```text
@@ -66,36 +86,61 @@ Os testes NUnit da categoria `PostgreSql` usam Testcontainers 4.17.0 e `postgres
 
 A fixture compartilha o container na execução e limpa as tabelas entre testes; sua execução é não paralela, mas os testes de concorrência usam `DbContext`s independentes e sincronização explícita. O módulo padrão desativa garantias de durabilidade para velocidade; esta fixture reabilita `fsync`, `full_page_writes` e `synchronous_commit`. Não são simulados quedas do servidor ou falhas de disco. A vinculação loopback pressupõe acesso ao daemon Docker local.
 
+O teste de integração dos scripts cria um banco adicional dentro do container PostgreSQL descartável, aplica as migrations pelo script da plataforma e executa-o novamente para verificar idempotência. Nenhum banco local/de desenvolvimento é usado por essa validação.
+
 ```text
 dotnet test FiscalDocuments.slnx --configuration Release --filter "Category!=PostgreSql&Category!=RabbitMq"
 dotnet test tests/FiscalDocuments.IntegrationTests --configuration Release --filter "Category=PostgreSql"
 dotnet test tests/FiscalDocuments.IntegrationTests --configuration Release --filter "Category=RabbitMq"
+dotnet test tests/FiscalDocuments.IntegrationTests --configuration Release --filter "Category=Dispatcher"
 ```
 
-O primeiro comando executa os testes sem Docker; os demais executam os respectivos testes de infraestrutura real. Os testes RabbitMQ usam Testcontainers 4.17.0, `rabbitmq:4.4.2-management-alpine`, credenciais sintéticas e porta dinâmica em loopback. A suíte completa inclui as duas categorias e falha caso o Docker necessário não esteja disponível; esses testes não são ignorados automaticamente.
+O primeiro comando executa os testes sem Docker; `PostgreSql` e `RabbitMq` executam as categorias de infraestrutura correspondentes; `Dispatcher` executa os cenários combinados de PostgreSQL e RabbitMQ reais. Os testes usam Testcontainers 4.17.0, credenciais sintéticas e portas dinâmicas em loopback. A suíte completa inclui essas categorias e falha caso o Docker necessário não esteja disponível; esses testes não são ignorados automaticamente.
 
 ### Modelo e migrations
 
-O banco deve usar UTF-8. A factory de design-time gera modelo e SQL sem conexão; a ferramenta está fixada no manifesto local. Para inspecionar a migration inicial sem aplicá-la:
+O banco deve usar UTF-8. A factory de design-time gera modelo e SQL sem conexão quando nenhuma configuração de banco foi fornecida. Para operações conectadas, ela aceita `ConnectionStrings__FiscalDocuments` ou os valores `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` e `POSTGRES_PORT` resolvidos pelo Docker Compose, montando a connection string com `NpgsqlConnectionStringBuilder`. Os scripts acima usam a segunda forma; `POSTGRES_PORT` aponta para a porta local publicada em `127.0.0.1`. A ferramenta local está fixada em `10.0.16`, compatível com as dependências EF Core `10.0.16`.
+
+Para gerar e revisar o SQL das migrations sem aplicá-las:
 
 ```text
 dotnet ef migrations script --project src/FiscalDocuments.Infrastructure --startup-project src/FiscalDocuments.Infrastructure
 dotnet ef migrations has-pending-model-changes --project src/FiscalDocuments.Infrastructure --startup-project src/FiscalDocuments.Infrastructure
 ```
 
-Uma conexão autorizada poderá ser fornecida externamente por `ConnectionStrings__FiscalDocuments`; o `.env` do Compose não é carregado automaticamente pela aplicação .NET. Não inclua credenciais em arquivos versionados, comandos registrados ou logs. A aplicação não aplica migrations automaticamente; a fixture de testes aplica a migration somente no container descartável. Antes de aplicar uma migration em outro ambiente autorizado, confirme o banco de destino e revise o SQL. A API e o Worker ainda não registram o contexto.
+Uma connection string autorizada poderá ser fornecida externamente por `ConnectionStrings__FiscalDocuments`; a aplicação .NET não carrega `.env` diretamente. Os scripts obtêm os valores efetivos usando `docker compose config --environment`, sem exibi-los, e limpam um eventual override de `ConnectionStrings__FiscalDocuments` para não desviar do banco definido pela configuração Compose local. Não inclua credenciais em arquivos versionados, argumentos registrados ou logs. A API e o Worker não aplicam migrations automaticamente; as fixtures de testes as aplicam somente em containers descartáveis. Antes de aplicar migrations fora do banco local pretendido, confirme o destino e revise o SQL. A API não registra o contexto; o Worker registra a Infrastructure somente quando o Dispatcher está habilitado.
 
 O modelo, as restrições, os trade-offs de precisão, os controles de segurança e os cenários validados com PostgreSQL real estão no [ADR 0003](docs/adr/0003-postgresql-persistence-and-ef-core-modeling.md). Os testes de metadados e mapeamentos sem banco continuam distintos dos testes PostgreSQL.
 
-Os três stores da Application estão implementados e registráveis por `AddInfrastructure`, mas ainda não estão configurados na API ou no Worker. Testes PostgreSQL exercitam consultas, concorrência, rollback, integridade e idempotência nos cenários descritos no ADR 0003; não demonstram comportamento sob todas as falhas ou cargas.
+Os stores fiscais da Application são registráveis por `AddInfrastructure`; a API ainda não os configura. Quando habilitado, o Worker registra também o `IOutboxDispatchStore` scoped. Testes PostgreSQL exercitam consultas, concorrência, rollback, integridade e idempotência nos cenários descritos nos ADRs 0003 e 0006; não demonstram comportamento sob todas as falhas ou cargas.
 
 ### Publicação RabbitMQ
 
 O publisher é registrado explicitamente por `AddRabbitMqPublishing`, com `RabbitMqOptions` contendo host, porta, virtual host, usuário, senha, exchange, fila, routing key e timeout. As credenciais devem ser fornecidas externamente; o registro não abre conexão. A topologia padrão usa exchange direta durável `fiscal.documents`, fila durável `fiscal.documents.ingested` e routing key `fiscal_document_ingested`.
 
-A publicação exige confirmação do broker e roteamento, mas isso não comprova processamento por consumidor. Timeout ou perda de conexão após o início do envio podem deixar o resultado indeterminado; republicações podem duplicar mensagens. O publisher **não lê nem atualiza a Outbox**: não existe Dispatcher nem Consumer de produção nesta fase, e API e Worker não o inicializam. O transporte implementado usa TCP sem TLS e é apropriado somente ao ambiente local controlado; produção exige suporte a TLS e gestão de segredos. Detalhes e limitações estão no [ADR 0005](docs/adr/0005-rabbitmq-reliable-event-publishing.md).
+A publicação exige confirmação do broker e roteamento, mas isso não comprova processamento por consumidor. Timeout ou perda de conexão após o início do envio podem deixar o resultado indeterminado; republicações podem duplicar mensagens. O publisher não realiza retries e não acessa a Outbox. O Worker integra o publisher à Outbox por um Dispatcher opt-in; o Consumer ainda não existe e a API não inicializa mensageria. O transporte implementado usa TCP sem TLS e é apropriado somente ao ambiente local controlado; produção exige suporte a TLS e gestão de segredos. Consulte [ADR 0005](docs/adr/0005-rabbitmq-reliable-event-publishing.md) e [ADR 0006](docs/adr/0006-transactional-outbox-dispatching.md).
+
+#### Dispatcher da Outbox
+
+O Worker mantém o Dispatcher desabilitado por padrão. Para habilitá-lo, forneça configuração por variáveis de ambiente (Bash, PowerShell e demais hosts suportados pelo .NET usam os mesmos nomes):
+
+```text
+OutboxDispatcher__Enabled=true
+ConnectionStrings__FiscalDocuments=<connection-string autorizada>
+RabbitMq__Host=<host>
+RabbitMq__Port=5672
+RabbitMq__VirtualHost=<virtual-host>
+RabbitMq__UserName=<usuário>
+RabbitMq__Password=<segredo>
+```
+
+Não coloque segredos no repositório, em argumentos registrados ou em arquivos privados versionados. O Worker exige PostgreSQL e RabbitMQ válidos somente quando `OutboxDispatcher:Enabled=true`; não aplica migrations.
+
+O padrão usa polling de 1 segundo, lote máximo de 10 eventos, lease de 30 segundos, timeout RabbitMQ de 10 segundos, finalização de 5 segundos e margem de lease de 5 segundos. Retentativas usam atraso exponencial a partir de 5 segundos, jitter positivo até 20% e teto de 5 minutos; falhas recuperáveis são retentadas indefinidamente, sem descarte. `attempt_count` conta reservas de despacho, não chamadas comprovadas ao broker. O estado inválido terminal é preservado para recuperação operacional controlada futura, ainda sem ferramenta administrativa. A seleção usa `FOR UPDATE SKIP LOCKED`; confirmações, retries e terminalizações também ignoram linhas temporariamente bloqueadas e as deixam recuperáveis pela expiração. Publicação ocorre fora da transação. Instâncias concorrentes não garantem ordenação global estrita. Após confirmação RabbitMQ, uma falha ao persistir o resultado pode causar duplicata com o mesmo `eventId`; não há garantia exactly-once. Consumer e Inbox não existem; o processamento fiscal após consumo continua futuro.
 
 NACK e perda ou timeout após início do envio são cobertos por simulações, não por testes dessas falhas com broker real. Uma falha ao liberar recursos é registrada e impede outra publicação até a limpeza ser concluída.
+
+O timeout de encerramento do host não limita as operações de limpeza assíncronas do cliente RabbitMQ existente. Se a limpeza do canal/conexão travar, o encerramento do processo poderá ultrapassar `OutboxDispatcher:ShutdownTimeout`; esta limitação não impede a recuperação dos eventos pelo lease, mas não há garantia de shutdown dentro desse prazo.
 
 A Application exige um ator válido para excluir documentos. Autenticação e autorização concretas ainda deverão ser implementadas na API. As auditorias de atualizações anteriores são preservadas, mas não existe auditoria durável específica de exclusão: sua ausência é uma decisão de escopo, pois o enunciado não a exige. Essa auditoria poderá ser considerada como melhoria futura.
 
@@ -106,7 +151,7 @@ dotnet run --no-launch-profile --project src/FiscalDocuments.Api/FiscalDocuments
 dotnet run --no-launch-profile --project src/FiscalDocuments.Worker/FiscalDocuments.Worker.csproj
 ```
 
-A porta `5112` é somente o padrão de desenvolvimento da API e pode ser alterada no argumento `--urls`. A API e o Worker ainda não integram PostgreSQL ou RabbitMQ; iniciar esses processos não configura conexões com a infraestrutura.
+A porta `5112` é somente o padrão de desenvolvimento da API e pode ser alterada no argumento `--urls`. A API continua sem integração com PostgreSQL/RabbitMQ. O Worker inicia sem conexões enquanto o Dispatcher permanecer desabilitado; habilitá-lo requer as configurações descritas acima e uma migration aplicada previamente por processo controlado.
 
 Para interromper os containers sem apagar os dados (Bash ou PowerShell), execute:
 
@@ -116,9 +161,13 @@ docker compose stop
 
 Também é possível executar `docker compose down`: isso remove containers e a rede do projeto, mas preserva os named volumes. Não use `docker compose down -v` se quiser manter os dados.
 
+## Roadmap para integração local final
+
+Esta etapa não implementa orquestração do startup. Para a integração final, ficam pendentes: adicionar um serviço dedicado de migrations ao Docker Compose; integrar a dependência da API e do Worker ao sucesso das migrations e aos health checks existentes do PostgreSQL e RabbitMQ; validar o fluxo completo com `docker compose up --build`; e testar a partir de um clone limpo, com banco vazio e com reinicialização que preserve os dados existentes.
+
 ## Processamento XML
 
-O processador da Infrastructure está integrado ao caso de uso de ingestão e disponível em `AddInfrastructure`; API e Worker ainda não o configuram. Os perfis implementados são subconjuntos para extração:
+O processador da Infrastructure está integrado ao caso de uso de ingestão e disponível em `AddInfrastructure`. A API não o configura; o Worker registra a Infrastructure apenas para o Dispatcher opt-in e não executa ingestão XML. Os perfis implementados são subconjuntos para extração:
 
 | Tipo | Perfis e namespace |
 |---|---|

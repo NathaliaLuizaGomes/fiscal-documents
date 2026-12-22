@@ -1,3 +1,5 @@
+using FiscalDocuments.Application.Abstractions.Messaging;
+using FiscalDocuments.Application.Abstractions.Outbox;
 using FiscalDocuments.Application.Abstractions.Persistence;
 using FiscalDocuments.Application.Abstractions.Xml;
 using FiscalDocuments.Infrastructure.Messaging;
@@ -22,6 +24,8 @@ public static class DependencyInjection
         services.AddLogging();
         services.TryAddSingleton(settings);
         services.TryAddSingleton<RabbitMqEventPublisher>();
+        services.TryAddSingleton<IFiscalDocumentEventPublisher>(
+            provider => provider.GetRequiredService<RabbitMqEventPublisher>());
         return services;
     }
 
@@ -33,6 +37,7 @@ public static class DependencyInjection
         services.TryAddScoped<IFiscalDocumentIngestionStore, FiscalDocumentIngestionStore>();
         services.TryAddScoped<IFiscalDocumentReadStore, FiscalDocumentReadStore>();
         services.TryAddScoped<IFiscalDocumentAdministrativeStore, FiscalDocumentAdministrativeStore>();
+        services.TryAddScoped<IOutboxDispatchStore, OutboxDispatchStore>();
         services.TryAddSingleton<NFeXmlStrategy>();
         services.TryAddSingleton<CTeXmlStrategy>();
         services.TryAddSingleton<NFSeXmlStrategy>();

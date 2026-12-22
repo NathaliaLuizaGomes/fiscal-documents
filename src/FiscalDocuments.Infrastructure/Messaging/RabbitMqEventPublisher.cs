@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Text;
+using FiscalDocuments.Application.Abstractions.Messaging;
 using FiscalDocuments.Application.Documents.Ingest;
 using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
@@ -17,7 +18,7 @@ public enum PublicationStatus
     Indeterminate
 }
 
-public sealed class RabbitMqEventPublisher : IAsyncDisposable
+public sealed class RabbitMqEventPublisher : IFiscalDocumentEventPublisher, IAsyncDisposable
 {
     private readonly RabbitMqOptions options;
     private readonly ILogger<RabbitMqEventPublisher> logger;
@@ -144,6 +145,23 @@ public sealed class RabbitMqEventPublisher : IAsyncDisposable
         {
             gate.Release();
         }
+    }
+
+    async Task<EventPublicationOutcome> IFiscalDocumentEventPublisher.PublishAsync(
+        FiscalDocumentIngested ingestionEvent,
+        CancellationToken cancellationToken)
+    {
+        var status = await PublishAsync(ingestionEvent, cancellationToken);
+        return status switch
+        {
+            PublicationStatus.Confirmed => EventPublicationOutcome.Confirmed,
+            PublicationStatus.Unavailable => EventPublicationOutcome.Unavailable,
+            PublicationStatus.Unroutable => EventPublicationOutcome.Unroutable,
+            PublicationStatus.NegativeAcknowledgement => EventPublicationOutcome.NegativeAcknowledgement,
+            PublicationStatus.TopologyRejected => EventPublicationOutcome.TopologyRejected,
+            PublicationStatus.Indeterminate => EventPublicationOutcome.Indeterminate,
+            _ => throw new ArgumentOutOfRangeException(nameof(status))
+        };
     }
 
     private async Task<IChannel> GetChannelAsync(CancellationToken cancellationToken)

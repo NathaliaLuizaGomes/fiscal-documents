@@ -51,9 +51,15 @@ public sealed class PersistenceModelTests
             Assert.That(audit.GetCheckConstraints().Select(x => x.Name), Does.Contain("ck_administrative_audits_ids"));
             Assert.That(audit.FindProperty(nameof(AdministrativeAuditRecord.ChangedFields))!.GetColumnType(), Is.EqualTo("integer[]"));
             Assert.That(outbox.GetForeignKeys(), Is.Empty);
-            Assert.That(outbox.GetCheckConstraints().Select(x => x.Name), Does.Contain("ck_outbox_messages_ids"));
+            Assert.That(outbox.GetCheckConstraints().Select(x => x.Name),
+                Does.Contain("ck_outbox_messages_ids").And.Contain("ck_outbox_messages_dispatch_state")
+                    .And.Contain("ck_outbox_messages_attempt_count").And.Contain("ck_outbox_messages_failure_code")
+                    .And.Contain("ck_outbox_messages_terminal_failure_code"));
             Assert.That(outbox.FindProperty(nameof(OutboxMessageRecord.Payload))!.GetColumnType(), Is.EqualTo("jsonb"));
-            Assert.That(outbox.GetIndexes().Single().GetFilter(), Is.EqualTo("processed_at_utc_ticks IS NULL"));
+            Assert.That(outbox.FindProperty(nameof(OutboxMessageRecord.AttemptCount))!.GetColumnType(), Is.EqualTo("integer"));
+            Assert.That(outbox.FindProperty(nameof(OutboxMessageRecord.LeaseId))!.GetColumnType(), Is.EqualTo("uuid"));
+            Assert.That(outbox.GetIndexes().Single().GetFilter(),
+                Is.EqualTo("processed_at_utc_ticks IS NULL AND terminal_at_utc_ticks IS NULL"));
         });
     }
 
@@ -76,6 +82,7 @@ public sealed class PersistenceModelTests
             Assert.That(sql, Does.Contain("CONSTRAINT ck_fiscal_documents_version CHECK"));
             Assert.That(sql, Does.Contain("CONSTRAINT ck_administrative_audits_ids CHECK"));
             Assert.That(sql, Does.Contain("CONSTRAINT ck_outbox_messages_ids CHECK"));
+            Assert.That(sql, Does.Contain("UPDATE outbox_messages"));
         });
     }
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FiscalDocuments.Application.Abstractions.Outbox;
 using FiscalDocuments.Application.Abstractions.Persistence;
 using FiscalDocuments.Application.Documents.Ingest;
 using FiscalDocuments.Application.Documents.List;
@@ -34,9 +35,11 @@ public sealed class PersistenceStoreTests
             Assert.That(services.Count(x => x.ServiceType == typeof(IFiscalDocumentIngestionStore)), Is.EqualTo(1));
             Assert.That(services.Count(x => x.ServiceType == typeof(IFiscalDocumentReadStore)), Is.EqualTo(1));
             Assert.That(services.Count(x => x.ServiceType == typeof(IFiscalDocumentAdministrativeStore)), Is.EqualTo(1));
+            Assert.That(services.Count(x => x.ServiceType == typeof(IOutboxDispatchStore)), Is.EqualTo(1));
             Assert.That(scope.ServiceProvider.GetRequiredService<IFiscalDocumentIngestionStore>(), Is.TypeOf<FiscalDocumentIngestionStore>());
             Assert.That(scope.ServiceProvider.GetRequiredService<IFiscalDocumentReadStore>(), Is.TypeOf<FiscalDocumentReadStore>());
             Assert.That(scope.ServiceProvider.GetRequiredService<IFiscalDocumentAdministrativeStore>(), Is.TypeOf<FiscalDocumentAdministrativeStore>());
+            Assert.That(scope.ServiceProvider.GetRequiredService<IOutboxDispatchStore>(), Is.TypeOf<OutboxDispatchStore>());
             Assert.That(services.Single(x => x.ServiceType == typeof(FiscalDocumentsDbContext)).Lifetime, Is.EqualTo(ServiceLifetime.Scoped));
         });
     }
@@ -113,6 +116,67 @@ public sealed class PersistenceStoreTests
         using var expected = JsonDocument.Parse(legacy);
         using var actual = JsonDocument.Parse(FiscalDocumentIngestedJson.Serialize(ingestionEvent));
         Assert.That(JsonElement.DeepEquals(expected.RootElement, actual.RootElement), Is.True);
+
+        var stored = new OutboxMessageRecord
+        {
+            EventId = ingestionEvent.EventId,
+            DocumentId = ingestionEvent.DocumentId,
+            EventType = OutboxMessageMapper.IngestedEventType,
+            EventVersion = ingestionEvent.EventVersion,
+            OccurredAtUtcTicks = ingestionEvent.OccurredAt.UtcTicks,
+            Payload = legacy,
+            AttemptCount = 1
+        };
+        var lease = OutboxMessageMapper.ToLease(
+            stored, Guid.NewGuid(), DateTimeOffset.UtcNow.AddSeconds(30));
+        Assert.That(lease.Event, Is.EqualTo(ingestionEvent));
+        Assert.That(lease.PermanentFailureCode, Is.Null);
+    }
+
+    [Test]
+    public void OutboxMapping_RejectsInconsistentAndUnsupportedPersistedEvents()
+    {
+        var document = CreateDocument();
+        var ingestionEvent = new FiscalDocumentIngested(
+            Guid.NewGuid(), document.Id, document.Type, document.CreatedAt, 1);
+        var stored = OutboxMessageMapper.ToRecord(document, ingestionEvent);
+        var leaseId = Guid.NewGuid();
+        var expiresAt = DateTimeOffset.UtcNow.AddSeconds(30);
+
+        var inconsistent = OutboxMessageMapper.ToLease(
+            new OutboxMessageRecord
+            {
+                EventId = stored.EventId,
+                DocumentId = Guid.NewGuid(),
+                EventType = stored.EventType,
+                EventVersion = stored.EventVersion,
+                OccurredAtUtcTicks = stored.OccurredAtUtcTicks,
+                Payload = stored.Payload,
+                AttemptCount = 1
+            },
+            leaseId,
+            expiresAt);
+        var unsupportedVersion = OutboxMessageMapper.ToLease(
+            new OutboxMessageRecord
+            {
+                EventId = stored.EventId,
+                DocumentId = stored.DocumentId,
+                EventType = stored.EventType,
+                EventVersion = 2,
+                OccurredAtUtcTicks = stored.OccurredAtUtcTicks,
+                Payload = stored.Payload,
+                AttemptCount = 1
+            },
+            Guid.NewGuid(),
+            expiresAt);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(inconsistent.Event, Is.Null);
+            Assert.That(inconsistent.PermanentFailureCode, Is.EqualTo(OutboxFailureCode.MetadataMismatch));
+            Assert.That(unsupportedVersion.Event, Is.Null);
+            Assert.That(unsupportedVersion.PermanentFailureCode, Is.EqualTo(OutboxFailureCode.UnsupportedEventVersion));
+        });
     }
 
     [TestCase(PostgresErrorCodes.UniqueViolation, "ux_fiscal_documents_type_identity", true)]

@@ -207,6 +207,10 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("event_id");
 
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempt_count");
+
                     b.Property<Guid>("DocumentId")
                         .HasColumnType("uuid")
                         .HasColumnName("document_id");
@@ -221,6 +225,22 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("event_version");
 
+                    b.Property<short?>("LastFailureCode")
+                        .HasColumnType("smallint")
+                        .HasColumnName("last_failure_code");
+
+                    b.Property<long?>("LeaseExpiresAtUtcTicks")
+                        .HasColumnType("bigint")
+                        .HasColumnName("lease_expires_at_utc_ticks");
+
+                    b.Property<Guid?>("LeaseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lease_id");
+
+                    b.Property<long?>("NextAttemptUtcTicks")
+                        .HasColumnType("bigint")
+                        .HasColumnName("next_attempt_utc_ticks");
+
                     b.Property<long>("OccurredAtUtcTicks")
                         .HasColumnType("bigint")
                         .HasColumnName("occurred_at_utc_ticks");
@@ -234,20 +254,32 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("processed_at_utc_ticks");
 
+                    b.Property<long?>("TerminalAtUtcTicks")
+                        .HasColumnType("bigint")
+                        .HasColumnName("terminal_at_utc_ticks");
+
                     b.HasKey("EventId")
                         .HasName("pk_outbox_messages");
 
-                    b.HasIndex("OccurredAtUtcTicks", "EventId")
+                    b.HasIndex("NextAttemptUtcTicks", "OccurredAtUtcTicks", "EventId")
                         .HasDatabaseName("ix_outbox_messages_pending")
-                        .HasFilter("processed_at_utc_ticks IS NULL");
+                        .HasFilter("processed_at_utc_ticks IS NULL AND terminal_at_utc_ticks IS NULL");
 
                     b.ToTable("outbox_messages", null, t =>
                         {
+                            t.HasCheckConstraint("ck_outbox_messages_attempt_count", "attempt_count >= 0");
+
+                            t.HasCheckConstraint("ck_outbox_messages_dispatch_state", "(processed_at_utc_ticks IS NOT NULL\n    AND terminal_at_utc_ticks IS NULL\n    AND lease_id IS NULL\n    AND lease_expires_at_utc_ticks IS NULL\n    AND next_attempt_utc_ticks IS NULL)\nOR\n(terminal_at_utc_ticks IS NOT NULL\n    AND processed_at_utc_ticks IS NULL\n    AND lease_id IS NULL\n    AND lease_expires_at_utc_ticks IS NULL\n    AND next_attempt_utc_ticks IS NULL\n    AND last_failure_code IS NOT NULL)\nOR\n(processed_at_utc_ticks IS NULL\n    AND terminal_at_utc_ticks IS NULL\n    AND next_attempt_utc_ticks IS NOT NULL\n    AND ((lease_id IS NULL AND lease_expires_at_utc_ticks IS NULL)\n        OR (lease_id IS NOT NULL\n            AND lease_id <> '00000000-0000-0000-0000-000000000000'::uuid\n            AND lease_expires_at_utc_ticks = next_attempt_utc_ticks)))");
+
                             t.HasCheckConstraint("ck_outbox_messages_event_version", "event_version > 0");
+
+                            t.HasCheckConstraint("ck_outbox_messages_failure_code", "last_failure_code IS NULL OR last_failure_code IN (1, 2, 3, 4, 10, 11, 12, 13, 14, 15)");
 
                             t.HasCheckConstraint("ck_outbox_messages_ids", "event_id <> '00000000-0000-0000-0000-000000000000'::uuid\nAND document_id <> '00000000-0000-0000-0000-000000000000'::uuid");
 
-                            t.HasCheckConstraint("ck_outbox_messages_timestamps", "occurred_at_utc_ticks BETWEEN 1 AND 3155378975999999999\nAND (processed_at_utc_ticks IS NULL OR\n    processed_at_utc_ticks BETWEEN 1 AND 3155378975999999999)");
+                            t.HasCheckConstraint("ck_outbox_messages_terminal_failure_code", "terminal_at_utc_ticks IS NULL OR last_failure_code IN (1, 2, 3, 4)");
+
+                            t.HasCheckConstraint("ck_outbox_messages_timestamps", "occurred_at_utc_ticks BETWEEN 1 AND 3155378975999999999\nAND (processed_at_utc_ticks IS NULL OR\n    processed_at_utc_ticks BETWEEN 1 AND 3155378975999999999)\nAND (next_attempt_utc_ticks IS NULL OR\n    next_attempt_utc_ticks BETWEEN 1 AND 3155378975999999999)\nAND (lease_expires_at_utc_ticks IS NULL OR\n    lease_expires_at_utc_ticks BETWEEN 1 AND 3155378975999999999)\nAND (terminal_at_utc_ticks IS NULL OR\n    terminal_at_utc_ticks BETWEEN 1 AND 3155378975999999999)");
                         });
                 });
 
