@@ -1,6 +1,6 @@
 # ADR 0002: Casos de uso, CQRS e contratos de persistência da Application
 
-- **Status:** Aceito para a fase de Application, com risco de manutenção da dependência e licenciamento do código próprio pendente; implementações de infraestrutura e contratos HTTP permanecem pendentes.
+- **Status:** Aceito para a Application, com risco de manutenção da dependência e licenciamento do código próprio pendente; validação real da infraestrutura e contratos HTTP permanecem pendentes.
 - **Data:** 2026-12-21
 
 ## Contexto e decisão
@@ -19,9 +19,9 @@ O chamador não deve mutar o buffer durante a cópia inicial. A aplicação tira
 
 O contrato `IFiscalDocumentXmlProcessor` produz identidade e dados cadastrais ou erro tipado de XML inválido/tipo não suportado. Não expõe APIs XML e não está implementado. A próxima etapa deverá consultar layouts fiscais oficiais NFe, CTe e NFSe, estabelecer composição oficial da identidade NFSe, implementar limites de processamento e proteção contra DTD, XXE e expansão de entidades e criar fixtures exclusivamente sintéticas em `samples/xml`.
 
-Busca-se primeiro por hash; um resultado existente é retornado sem alterar cadastro nem produzir evento. Caso contrário processa-se o XML, consulta-se identidade e retorna-se o existente com mesmo hash ou conflito com hash diferente. Uma identidade nova gera documento e `FiscalDocumentIngested` mínimo (ID estável do evento, ID e tipo do documento, instante e versão 1), sem XML ou dados pessoais. O contrato de criação deve gravar documento, bytes e registro de evento atomicamente; resultados de duplicata ou conflito na gravação não podem gravar evento nem substituir dados. A publicação, serialização e Outbox concretas são futuras.
+Busca-se primeiro por hash; um resultado existente é retornado sem alterar cadastro nem produzir evento. Caso contrário processa-se o XML, consulta-se identidade e retorna-se o existente com mesmo hash ou conflito com hash diferente. Uma identidade nova gera documento e `FiscalDocumentIngested` mínimo (ID estável do evento, ID e tipo do documento, instante e versão 1), sem XML ou dados pessoais. O contrato de criação deve gravar documento, bytes e registro de evento atomicamente; resultados de duplicata ou conflito na gravação não podem gravar evento nem substituir dados. A serialização e a persistência da Outbox estão implementadas na fase 3B; a publicação continua futura.
 
-Consultas prévias não garantem unicidade: a persistência futura deverá aplicar restrições e transações e devolver criação, duplicata ou conflito definitivos. Cancelamento após commit não prova rollback; reenvios devem recuperar a situação pela idempotência. A comparação por SHA-256 é a política inicial para conteúdo idêntico, sobre bytes exatos. Hashes diferentes da mesma identidade não provam fraude, pois envelopes e serializações podem variar.
+Consultas prévias não garantem unicidade: a persistência usa restrições e transações e classifica criação, duplicata ou conflito, ainda sujeitos à validação real na fase 3C. Cancelamento após commit não prova rollback; reenvios devem recuperar a situação pela idempotência. A comparação por SHA-256 é a política inicial para conteúdo idêntico, sobre bytes exatos. Hashes diferentes da mesma identidade não provam fraude, pois envelopes e serializações podem variar.
 
 ## Consultas e paginação
 
@@ -39,7 +39,9 @@ O domínio exige `UpdatedAt` estritamente posterior ao timestamp anterior. `Time
 
 ## Exclusão e processamento assíncrono
 
-A política inicial proposta é exclusão física, sem efeito de cancelamento fiscal oficial. O store futuro deverá remover documento, XML e resumos derivados atomicamente, preservar auditorias conforme política de retenção e tornar eventos pendentes inofensivos. Eventos já publicados não podem ser revogados: o consumidor deverá reconhecer documento excluído como resultado terminal, sem retries infinitos ou recriação. As transações e a coordenação de eventos ainda não existem.
+A política é exclusão física, sem efeito de cancelamento fiscal oficial. A Application exige um ator válido, mas autenticação e autorização concretas ainda deverão ser implementadas na API. O store remove documento, XML e eventos pendentes, preservando auditorias de atualizações anteriores; essas garantias ainda exigem validação real na fase 3C. Resumos derivados ainda não existem e sua exclusão deverá ser tratada quando forem implementados. Eventos já publicados não podem ser revogados: o consumidor futuro deverá reconhecer documento excluído como resultado terminal, sem retries infinitos ou recriação.
+
+Não existe auditoria durável específica de exclusão: sua ausência é uma decisão de escopo, pois o enunciado não a exige. Ela poderá ser considerada como melhoria futura. O contrato de exclusão recebe somente identificador, versão esperada e token de cancelamento.
 
 Identidade e hash são liberados após exclusão física; reingestão futura gera novo `DocumentId` e novo evento. Isso é um trade-off inicial, sujeito a requisitos legais de retenção. O consumidor deverá resumir os dados **originais** do XML preservado ou de representação imutável, nunca confiar apenas nos campos cadastrais mutáveis. Atualizações administrativas não geram eventos de ingestão nem alteram silenciosamente resumos históricos.
 
@@ -47,15 +49,17 @@ Identidade e hash são liberados após exclusão física; reingestão futura ger
 
 Na futura implementação EF Core 10/Npgsql deverão ser verificadas materialização de `FiscalDocument` sem quebrar encapsulamento, mapeamento e reconstituição de `FiscalIdentity` e `ContentHash` (em especial NFSe), preservação do offset original de emissão, mapeamento `DateTimeOffset`/PostgreSQL e precisão temporal, índices e unicidade, controle de concorrência, XML em armazenamento separado e projeções de listagem que não carreguem XML. A Application não expõe `DbContext`, `IQueryable` nem tipos de banco.
 
-**Evolução da fase 3A:** a estrutura EF Core/Npgsql e a migration foram modeladas conforme o ADR 0003, com modelos separados, reconstituição explícita do agregado e timestamps em ticks UTC para preservar precisão e offset. Com aprovação específica, foram restringidos NUL e UTF-16 malformado nos campos documentados naquele ADR. Os contratos dos stores não mudaram. Sua implementação concreta, atomicidade, consultas e validações com PostgreSQL real continuam pendentes.
+**Evolução da fase 3A:** a estrutura EF Core/Npgsql e a migration foram modeladas conforme o ADR 0003, com modelos separados, reconstituição explícita do agregado e timestamps em ticks UTC para preservar precisão e offset. Com aprovação específica, foram restringidos NUL e UTF-16 malformado nos campos documentados naquele ADR. Os contratos dos stores não mudaram nessa fase.
+
+**Evolução das fases 3B e 3B.1:** os três contratos têm implementações na Infrastructure, com gravações transacionais e concorrência otimista projetadas conforme o ADR 0003. Foi aprovada a remoção transacional dos eventos pendentes na exclusão; eventos processados permanecem. Na 3B.1, a assinatura de exclusão foi simplificada para remover ator e instante não utilizados pela persistência, mantendo a validação do ator na Application. Comportamento real do PostgreSQL, atomicidade e concorrência ainda aguardam a fase 3C.
 
 ## Consequências e limitações
 
-- A implementação atual define orquestração e contratos, não parsers, persistência, Outbox, consumidores, autorização ou auditoria física.
+- A Application define orquestração e contratos; os stores e a persistência da Outbox estão implementados na Infrastructure. Parsers, publicação, consumidores e autorização concreta ainda não estão implementados.
 - Fakes verificam a reação aos contratos; não comprovam concorrência, atomicidade ou SQL em PostgreSQL. Testcontainers deverá validar integrações reais posteriormente.
 - Modelos com dados sensíveis evitam representações textuais automáticas. Nenhum XML ou identificador é colocado em erros de negócio.
 - A aplicação só pode garantir isolamento de buffers sob os contratos descritos; dependências devem respeitar a propriedade dos bytes.
-- Ordenação, filtros, contagem, exclusão, auditoria e tratamento de eventos pendentes dependem de implementação de infraestrutura e testes reais.
+- Ordenação, filtros, contagem, exclusão, auditoria de atualização e tratamento de eventos pendentes estão implementados nos stores, mas dependem de testes reais.
 
 ## Evolução: MediatR e CQRS
 
@@ -92,7 +96,7 @@ Em contrapartida, há dependência externa, indireção e navegação adicional,
 
 ### Limites
 
-CQRS não exige bancos separados, e MediatR não implementa CQRS automaticamente. MediatR fornece comunicação **dentro do processo**, não entrega durável: não substitui RabbitMQ, um broker ou Transactional Outbox, nem garante atomicidade. A Outbox concreta é futura. Unicidade, idempotência definitiva, concorrência, transações e auditoria persistida continuam dependendo da Infrastructure. Invariantes do Domain e contratos de persistência não foram alterados.
+CQRS não exige bancos separados, e MediatR não implementa CQRS automaticamente. MediatR fornece comunicação **dentro do processo**, não entrega durável: não substitui RabbitMQ, um broker ou Transactional Outbox, nem garante atomicidade. A persistência da Outbox existe na Infrastructure, mas sua publicação é futura. Unicidade, idempotência definitiva, concorrência, transações e auditoria persistida dependem da Infrastructure e de validação real. Invariantes do Domain não foram alterados.
 
 ### Referências
 

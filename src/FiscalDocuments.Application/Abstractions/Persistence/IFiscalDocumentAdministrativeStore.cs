@@ -33,7 +33,5 @@ public interface IFiscalDocumentAdministrativeStore
     Task<AdministrativeWriteStatus> DeleteAsync(
         Guid id,
         string expectedVersion,
-        string actorId,
-        DateTimeOffset deletedAt,
         CancellationToken cancellationToken);
 }

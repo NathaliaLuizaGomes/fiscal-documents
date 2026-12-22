@@ -153,8 +153,7 @@ internal sealed class AdministrativeStoreStub : IFiscalDocumentAdministrativeSto
     public int DeleteCalls { get; private set; }
     public AdministrativeAudit? Audit { get; private set; }
     public string? ExpectedVersion { get; private set; }
-    public string? DeletingActor { get; private set; }
-    public DateTimeOffset? DeletedAt { get; private set; }
+    public Guid? DeletedDocumentId { get; private set; }
     public CancellationToken LastToken { get; private set; }
 
     public Task<FiscalDocumentForChange?> GetForChangeAsync(Guid id, CancellationToken cancellationToken)
@@ -177,13 +176,11 @@ internal sealed class AdministrativeStoreStub : IFiscalDocumentAdministrativeSto
     }
 
     public Task<AdministrativeWriteStatus> DeleteAsync(
-        Guid id, string expectedVersion, string actorId, DateTimeOffset deletedAt,
-        CancellationToken cancellationToken)
+        Guid id, string expectedVersion, CancellationToken cancellationToken)
     {
         DeleteCalls++;
+        DeletedDocumentId = id;
         ExpectedVersion = expectedVersion;
-        DeletingActor = actorId;
-        DeletedAt = deletedAt;
         LastToken = cancellationToken;
         return Task.FromResult(DeleteStatus);
     }

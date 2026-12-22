@@ -69,9 +69,13 @@ dotnet ef migrations script --project src/FiscalDocuments.Infrastructure --start
 dotnet ef migrations has-pending-model-changes --project src/FiscalDocuments.Infrastructure --startup-project src/FiscalDocuments.Infrastructure
 ```
 
-Uma conexão autorizada poderá ser fornecida externamente por `ConnectionStrings__FiscalDocuments`; o `.env` do Compose não é carregado automaticamente pela aplicação .NET. Não inclua credenciais em arquivos versionados, comandos registrados ou logs. Nenhuma migration é aplicada automaticamente; antes de aplicá-la, confirme o banco de destino e revise o SQL. A API e o Worker ainda não registram o contexto, e os stores não estão implementados.
+Uma conexão autorizada poderá ser fornecida externamente por `ConnectionStrings__FiscalDocuments`; o `.env` do Compose não é carregado automaticamente pela aplicação .NET. Não inclua credenciais em arquivos versionados, comandos registrados ou logs. Nenhuma migration é aplicada automaticamente; antes de aplicá-la, confirme o banco de destino e revise o SQL. A API e o Worker ainda não registram o contexto.
 
 O modelo, as restrições, os trade-offs de precisão, os controles de segurança e as pendências de validação com PostgreSQL real estão no [ADR 0003](docs/adr/0003-postgresql-persistence-and-ef-core-modeling.md). Os testes atuais de metadados e mapeamentos não substituem testes de integração com PostgreSQL.
+
+Os três stores da Application estão implementados e registráveis por `AddInfrastructure`, mas ainda não estão configurados na API ou no Worker. As garantias de concorrência, transação e consultas ainda precisam de testes contra PostgreSQL real na fase 3C; a Outbox não possui publisher.
+
+A Application exige um ator válido para excluir documentos. Autenticação e autorização concretas ainda deverão ser implementadas na API. As auditorias de atualizações anteriores são preservadas, mas não existe auditoria durável específica de exclusão: sua ausência é uma decisão de escopo, pois o enunciado não a exige. Essa auditoria poderá ser considerada como melhoria futura.
 
 Para executar API e Worker, use terminais separados:
 

@@ -144,7 +144,7 @@ public sealed class AdministrativeFiscalDocumentTests
         var invalidActor = new TestActor("actor\0id");
         var clock = new FixedTimeProvider(TestData.Now);
         var update = new UpdateFiscalDocumentCommandHandler(store, invalidActor, clock);
-        var delete = new DeleteFiscalDocumentCommandHandler(store, invalidActor, clock);
+        var delete = new DeleteFiscalDocumentCommandHandler(store, invalidActor);
 
         var invalidUpdate = await update.Handle(TestData.Request(Guid.NewGuid()), CancellationToken.None);
         var invalidDelete = await delete.Handle(new DeleteFiscalDocumentCommand(Guid.NewGuid(), "v1"), CancellationToken.None);
@@ -160,7 +160,7 @@ public sealed class AdministrativeFiscalDocumentTests
     public async Task AdministrativeOperations_MalformedActorAndNullReason_AreRejected()
     {
         var store = new AdministrativeStoreStub();
-        var delete = new DeleteFiscalDocumentCommandHandler(store, new TestActor("\ud800"), new FixedTimeProvider(TestData.Now));
+        var delete = new DeleteFiscalDocumentCommandHandler(store, new TestActor("\ud800"));
 
         var invalidActor = await delete.Handle(new DeleteFiscalDocumentCommand(Guid.NewGuid(), "v1"), CancellationToken.None);
         var invalidReason = await Update(store).Handle(TestData.Request(Guid.NewGuid()) with { Reason = "bad\0reason" }, CancellationToken.None);
@@ -207,7 +207,7 @@ public sealed class AdministrativeFiscalDocumentTests
     }
 
     [Test]
-    public async Task Delete_ExistingDocument_ForwardsActorVersionAndTime()
+    public async Task Delete_ExistingDocument_ForwardsIdVersionAndCancellation()
     {
         var document = TestData.Document();
         var store = new AdministrativeStoreStub { Stored = new(document, "v1") };
@@ -217,23 +217,27 @@ public sealed class AdministrativeFiscalDocumentTests
 
         Assert.That(result.Value.DocumentId, Is.EqualTo(document.Id));
         Assert.That(store.DeleteCalls, Is.EqualTo(1));
+        Assert.That(store.DeletedDocumentId, Is.EqualTo(document.Id));
         Assert.That(store.ExpectedVersion, Is.EqualTo("v1"));
-        Assert.That(store.DeletingActor, Is.EqualTo("actor-1"));
-        Assert.That(store.DeletedAt, Is.EqualTo(TestData.Now));
         Assert.That(store.LastToken, Is.EqualTo(cts.Token));
     }
 
     [Test]
-    public async Task Delete_InvalidIdOrMissingActor_DoesNotLoad()
+    public async Task Delete_InvalidIdVersionOrActor_DoesNotLoad()
     {
         var store = new AdministrativeStoreStub();
         var empty = await Delete(store).Handle(new DeleteFiscalDocumentCommand(Guid.Empty, "v1"), CancellationToken.None);
+        var missingVersion = await Delete(store).Handle(new DeleteFiscalDocumentCommand(Guid.NewGuid(), " "), CancellationToken.None);
         var unauthorized = await new DeleteFiscalDocumentCommandHandler(
-            store, new TestActor(null), new FixedTimeProvider(TestData.Now))
+            store, new TestActor(null))
+            .Handle(new DeleteFiscalDocumentCommand(Guid.NewGuid(), "v1"), CancellationToken.None);
+        var whitespaceActor = await new DeleteFiscalDocumentCommandHandler(store, new TestActor("  "))
             .Handle(new DeleteFiscalDocumentCommand(Guid.NewGuid(), "v1"), CancellationToken.None);
 
         Assert.That(empty.Error, Is.EqualTo(ApplicationError.InvalidInput));
+        Assert.That(missingVersion.Error, Is.EqualTo(ApplicationError.InvalidInput));
         Assert.That(unauthorized.Error, Is.EqualTo(ApplicationError.UnauthorizedAdministrativeOperation));
+        Assert.That(whitespaceActor.Error, Is.EqualTo(ApplicationError.UnauthorizedAdministrativeOperation));
         Assert.That(store.LoadCalls, Is.Zero);
     }
 
@@ -285,5 +289,5 @@ public sealed class AdministrativeFiscalDocumentTests
         new(store, new TestActor("actor-1"), new FixedTimeProvider(TestData.Now));
 
     private static DeleteFiscalDocumentCommandHandler Delete(AdministrativeStoreStub store) =>
-        new(store, new TestActor("actor-1"), new FixedTimeProvider(TestData.Now));
+        new(store, new TestActor("actor-1"));
 }

@@ -10,13 +10,11 @@ public sealed record DeleteFiscalDocumentResult(Guid DocumentId);
 
 public sealed class DeleteFiscalDocumentCommandHandler(
     IFiscalDocumentAdministrativeStore store,
-    ICurrentActor currentActor,
-    TimeProvider timeProvider)
+    ICurrentActor currentActor)
     : IRequestHandler<DeleteFiscalDocumentCommand, ApplicationResult<DeleteFiscalDocumentResult>>
 {
     private readonly IFiscalDocumentAdministrativeStore store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly ICurrentActor currentActor = currentActor ?? throw new ArgumentNullException(nameof(currentActor));
-    private readonly TimeProvider timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
     public async Task<ApplicationResult<DeleteFiscalDocumentResult>> Handle(
         DeleteFiscalDocumentCommand request,
@@ -47,7 +45,7 @@ public sealed class DeleteFiscalDocumentCommandHandler(
             return ApplicationResult<DeleteFiscalDocumentResult>.Failure(ApplicationError.ConcurrencyConflict);
         }
 
-        var status = await store.DeleteAsync(id, expectedVersion, actor, timeProvider.GetUtcNow(), cancellationToken);
+        var status = await store.DeleteAsync(id, expectedVersion, cancellationToken);
         return status switch
         {
             AdministrativeWriteStatus.Succeeded =>

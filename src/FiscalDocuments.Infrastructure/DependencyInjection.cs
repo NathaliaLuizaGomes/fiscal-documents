@@ -1,6 +1,9 @@
 using FiscalDocuments.Infrastructure.Persistence;
+using FiscalDocuments.Infrastructure.Persistence.Stores;
+using FiscalDocuments.Application.Abstractions.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
 namespace FiscalDocuments.Infrastructure;
@@ -12,6 +15,9 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
         var safeConnectionString = ValidateConnectionString(connectionString);
         services.AddDbContext<FiscalDocumentsDbContext>(options => options.UseNpgsql(safeConnectionString));
+        services.TryAddScoped<IFiscalDocumentIngestionStore, FiscalDocumentIngestionStore>();
+        services.TryAddScoped<IFiscalDocumentReadStore, FiscalDocumentReadStore>();
+        services.TryAddScoped<IFiscalDocumentAdministrativeStore, FiscalDocumentAdministrativeStore>();
         return services;
     }
 
