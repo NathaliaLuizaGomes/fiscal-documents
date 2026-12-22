@@ -26,11 +26,14 @@ public sealed partial class PostgreSqlIntegrationTests
             objects.Add(reader.GetString(0));
         }
 
-        Assert.That(applied, Does.Contain("20261221235743_InitialFiscalDocumentsSchema"));
+        Assert.That(applied,
+            Does.Contain("20261221235743_InitialFiscalDocumentsSchema")
+                .And.Contain("20261222184134_TransactionalEventInboxAndDocumentSummary"));
         Assert.That(pending, Is.Empty);
         Assert.That(objects, Does.Contain("fiscal_documents")
             .And.Contain("fiscal_document_contents").And.Contain("administrative_audits")
-            .And.Contain("outbox_messages").And.Contain("ux_fiscal_documents_content_hash")
+            .And.Contain("outbox_messages").And.Contain("fiscal_document_inbox")
+            .And.Contain("fiscal_document_summaries").And.Contain("ux_fiscal_documents_content_hash")
             .And.Contain("ux_fiscal_documents_type_identity"));
 
         await reader.DisposeAsync();
@@ -48,7 +51,9 @@ public sealed partial class PostgreSqlIntegrationTests
         }
 
         Assert.That(uniqueIndexes, Does.Contain("ux_fiscal_documents_content_hash")
-            .And.Contain("ux_fiscal_documents_type_identity"));
+            .And.Contain("ux_fiscal_documents_type_identity")
+            .And.Contain("pk_fiscal_document_inbox")
+            .And.Contain("pk_fiscal_document_summaries"));
     }
 
     [Test]

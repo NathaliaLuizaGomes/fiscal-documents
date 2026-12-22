@@ -105,7 +105,8 @@ public sealed class OutboxRabbitMqDispatchTests
     {
         await using var context = CreateContext();
         await context.Database.ExecuteSqlRawAsync(
-            "TRUNCATE TABLE fiscal_document_contents, fiscal_documents, administrative_audits, outbox_messages");
+            "TRUNCATE TABLE fiscal_document_inbox, fiscal_document_summaries, fiscal_document_contents, " +
+            "fiscal_documents, administrative_audits, outbox_messages");
     }
 
     [Test]

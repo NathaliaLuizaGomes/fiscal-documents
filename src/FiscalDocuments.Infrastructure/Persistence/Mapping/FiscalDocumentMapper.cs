@@ -40,7 +40,7 @@ public static class FiscalDocumentMapper
         ArgumentNullException.ThrowIfNull(record);
         _ = record.Version;
         var type = (FiscalDocumentType)record.DocumentType;
-        var identity = ParseIdentity(type, record.FiscalIdentity);
+        var identity = ToIdentity(type, record.FiscalIdentity);
         var issuedAt = new DateTimeOffset(record.IssuedAtUtcTicks, TimeSpan.Zero)
             .ToOffset(TimeSpan.FromMinutes(record.IssuedAtOffsetMinutes));
         var administrativeData = FiscalDocumentAdministrativeData.Create(
@@ -65,7 +65,7 @@ public static class FiscalDocumentMapper
             record.Id, identity, hash, administrativeData, createdAt, updatedAt);
     }
 
-    private static FiscalIdentity ParseIdentity(FiscalDocumentType type, string canonicalValue)
+    public static FiscalIdentity ToIdentity(FiscalDocumentType type, string canonicalValue)
     {
         ArgumentNullException.ThrowIfNull(canonicalValue);
         FiscalIdentity identity;

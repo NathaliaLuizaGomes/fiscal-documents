@@ -29,6 +29,23 @@ public static class DependencyInjection
         return services;
     }
 
+    public static IServiceCollection AddRabbitMqConsuming(
+        this IServiceCollection services,
+        RabbitMqOptions rabbitMqOptions,
+        FiscalDocumentConsumerOptions consumerOptions)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(rabbitMqOptions);
+        ArgumentNullException.ThrowIfNull(consumerOptions);
+        var rabbitSettings = rabbitMqOptions.ValidatedCopy();
+        var consumerSettings = consumerOptions.ValidatedCopy();
+        services.AddLogging();
+        services.TryAddSingleton(rabbitSettings);
+        services.TryAddSingleton(consumerSettings);
+        services.TryAddSingleton<RabbitMqFiscalDocumentConsumer>();
+        return services;
+    }
+
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, string connectionString)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -38,6 +55,7 @@ public static class DependencyInjection
         services.TryAddScoped<IFiscalDocumentReadStore, FiscalDocumentReadStore>();
         services.TryAddScoped<IFiscalDocumentAdministrativeStore, FiscalDocumentAdministrativeStore>();
         services.TryAddScoped<IOutboxDispatchStore, OutboxDispatchStore>();
+        services.TryAddScoped<IFiscalDocumentEventProcessingStore, FiscalDocumentEventProcessingStore>();
         services.TryAddSingleton<NFeXmlStrategy>();
         services.TryAddSingleton<CTeXmlStrategy>();
         services.TryAddSingleton<NFSeXmlStrategy>();

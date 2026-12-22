@@ -86,6 +86,66 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.Models.FiscalDocumentInboxRecord", b =>
+                {
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("event_id");
+
+                    b.Property<Guid>("DocumentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("document_id");
+
+                    b.Property<int>("DocumentType")
+                        .HasColumnType("integer")
+                        .HasColumnName("document_type");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("event_type");
+
+                    b.Property<int>("EventVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("event_version");
+
+                    b.Property<long>("OccurredAtUtcTicks")
+                        .HasColumnType("bigint")
+                        .HasColumnName("occurred_at_utc_ticks");
+
+                    b.Property<short>("Outcome")
+                        .HasColumnType("smallint")
+                        .HasColumnName("outcome");
+
+                    b.Property<byte[]>("PayloadFingerprint")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("payload_fingerprint");
+
+                    b.Property<long>("ProcessedAtUtcTicks")
+                        .HasColumnType("bigint")
+                        .HasColumnName("processed_at_utc_ticks");
+
+                    b.HasKey("EventId")
+                        .HasName("pk_fiscal_document_inbox");
+
+                    b.ToTable("fiscal_document_inbox", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_fiscal_document_inbox_document_type", "document_type IN (1, 2, 3)");
+
+                            t.HasCheckConstraint("ck_fiscal_document_inbox_event_version", "event_version > 0");
+
+                            t.HasCheckConstraint("ck_fiscal_document_inbox_fingerprint", "octet_length(payload_fingerprint) = 32");
+
+                            t.HasCheckConstraint("ck_fiscal_document_inbox_ids", "event_id <> '00000000-0000-0000-0000-000000000000'::uuid\nAND document_id <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_fiscal_document_inbox_outcome", "outcome IN (1, 2)");
+
+                            t.HasCheckConstraint("ck_fiscal_document_inbox_timestamps", "occurred_at_utc_ticks BETWEEN 1 AND 3155378975999999999\nAND processed_at_utc_ticks BETWEEN 1 AND 3155378975999999999");
+                        });
+                });
+
             modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.Models.FiscalDocumentRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -201,6 +261,47 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.Models.FiscalDocumentSummaryRecord", b =>
+                {
+                    b.Property<Guid>("DocumentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("document_id");
+
+                    b.Property<int>("DocumentType")
+                        .HasColumnType("integer")
+                        .HasColumnName("document_type");
+
+                    b.Property<short>("IssuedAtOffsetMinutes")
+                        .HasColumnType("smallint")
+                        .HasColumnName("issued_at_offset_minutes");
+
+                    b.Property<long>("IssuedAtUtcTicks")
+                        .HasColumnType("bigint")
+                        .HasColumnName("issued_at_utc_ticks");
+
+                    b.Property<string>("StateCode")
+                        .HasMaxLength(2)
+                        .HasColumnType("character varying(2)")
+                        .HasColumnName("state_code")
+                        .UseCollation("C");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("total_amount");
+
+                    b.HasKey("DocumentId")
+                        .HasName("pk_fiscal_document_summaries");
+
+                    b.ToTable("fiscal_document_summaries", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_fiscal_document_summaries_document_type", "document_type IN (1, 2, 3)");
+
+                            t.HasCheckConstraint("ck_fiscal_document_summaries_issued_at", "issued_at_utc_ticks BETWEEN 1 AND 3155378975999999999\nAND issued_at_offset_minutes BETWEEN -840 AND 840\nAND issued_at_utc_ticks + issued_at_offset_minutes::bigint * 600000000\n    BETWEEN 0 AND 3155378975999999999");
+
+                            t.HasCheckConstraint("ck_fiscal_document_summaries_total_amount", "scale(total_amount) BETWEEN 0 AND 28\nAND abs(total_amount) * power(10::numeric, scale(total_amount))\n    <= 79228162514264337593543950335");
+                        });
+                });
+
             modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.Models.OutboxMessageRecord", b =>
                 {
                     b.Property<Guid>("EventId")
@@ -291,6 +392,16 @@ namespace FiscalDocuments.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_fiscal_document_contents_document");
+                });
+
+            modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.Models.FiscalDocumentSummaryRecord", b =>
+                {
+                    b.HasOne("FiscalDocuments.Infrastructure.Persistence.Models.FiscalDocumentRecord", null)
+                        .WithOne()
+                        .HasForeignKey("FiscalDocuments.Infrastructure.Persistence.Models.FiscalDocumentSummaryRecord", "DocumentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_fiscal_document_summaries_document");
                 });
 
             modelBuilder.Entity("FiscalDocuments.Infrastructure.Persistence.Models.FiscalDocumentRecord", b =>

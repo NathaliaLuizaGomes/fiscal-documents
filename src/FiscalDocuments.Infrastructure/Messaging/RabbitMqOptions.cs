@@ -14,6 +14,9 @@ public sealed class RabbitMqOptions
     public string Exchange { get; set; } = "fiscal.documents";
     public string Queue { get; set; } = "fiscal.documents.ingested";
     public string RoutingKey { get; set; } = "fiscal_document_ingested";
+    public string RejectedExchange { get; set; } = "fiscal.documents.dead";
+    public string RejectedQueue { get; set; } = "fiscal.documents.rejected";
+    public string RejectedRoutingKey { get; set; } = "fiscal_document_ingested.rejected";
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
 
     internal RabbitMqOptions ValidatedCopy()
@@ -22,6 +25,7 @@ public sealed class RabbitMqOptions
             || string.IsNullOrWhiteSpace(VirtualHost) || string.IsNullOrWhiteSpace(UserName)
             || string.IsNullOrWhiteSpace(Password)
             || !ValidName(Exchange) || !ValidName(Queue) || !ValidName(RoutingKey)
+            || !ValidName(RejectedExchange) || !ValidName(RejectedQueue) || !ValidName(RejectedRoutingKey)
             || Timeout <= TimeSpan.Zero || Timeout.TotalMilliseconds > uint.MaxValue - 1)
         {
             throw new ArgumentException("RabbitMQ configuration is invalid.");
@@ -37,6 +41,9 @@ public sealed class RabbitMqOptions
             Exchange = Exchange,
             Queue = Queue,
             RoutingKey = RoutingKey,
+            RejectedExchange = RejectedExchange,
+            RejectedQueue = RejectedQueue,
+            RejectedRoutingKey = RejectedRoutingKey,
             Timeout = Timeout
         };
     }

@@ -10,6 +10,7 @@ using FiscalDocuments.Application.Documents.Delete;
 using FiscalDocuments.Application.Documents.GetById;
 using FiscalDocuments.Application.Documents.Ingest;
 using FiscalDocuments.Application.Documents.List;
+using FiscalDocuments.Application.Documents.ProcessIngestedEvent;
 using FiscalDocuments.Application.Documents.Update;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,6 +32,7 @@ public sealed class MediatorIntegrationTests
         var logs = new CapturingLoggerProvider();
         var services = new ServiceCollection();
         services.AddSingleton<IFiscalDocumentIngestionStore>(ingestion);
+        services.AddSingleton<IFiscalDocumentEventProcessingStore>(new EventProcessingStoreStub());
         services.AddSingleton<IFiscalDocumentXmlProcessor>(processor);
         services.AddSingleton<IFiscalDocumentReadStore>(read);
         services.AddSingleton<IFiscalDocumentAdministrativeStore>(administrative);
@@ -43,6 +45,7 @@ public sealed class MediatorIntegrationTests
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
         Assert.That(scope.ServiceProvider.GetRequiredService<IRequestHandler<IngestFiscalDocumentCommand, ApplicationResult<IngestFiscalDocumentResult>>>(), Is.InstanceOf<IngestFiscalDocumentCommandHandler>());
+        Assert.That(scope.ServiceProvider.GetRequiredService<IRequestHandler<ProcessFiscalDocumentIngestedCommand, FiscalDocumentEventProcessingResult>>(), Is.InstanceOf<ProcessFiscalDocumentIngestedCommandHandler>());
         Assert.That(scope.ServiceProvider.GetRequiredService<IRequestHandler<UpdateFiscalDocumentCommand, ApplicationResult<UpdateFiscalDocumentResult>>>(), Is.InstanceOf<UpdateFiscalDocumentCommandHandler>());
         Assert.That(scope.ServiceProvider.GetRequiredService<IRequestHandler<DeleteFiscalDocumentCommand, ApplicationResult<DeleteFiscalDocumentResult>>>(), Is.InstanceOf<DeleteFiscalDocumentCommandHandler>());
         Assert.That(scope.ServiceProvider.GetRequiredService<IRequestHandler<GetFiscalDocumentByIdQuery, ApplicationResult<FiscalDocumentDetails>>>(), Is.InstanceOf<GetFiscalDocumentByIdQueryHandler>());

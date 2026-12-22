@@ -5,6 +5,7 @@ using FiscalDocuments.Application.Common.Pagination;
 using FiscalDocuments.Application.Documents;
 using FiscalDocuments.Application.Documents.Ingest;
 using FiscalDocuments.Application.Documents.List;
+using FiscalDocuments.Application.Documents.ProcessIngestedEvent;
 using FiscalDocuments.Application.Documents.Update;
 using FiscalDocuments.Domain.Entities;
 using FiscalDocuments.Domain.Enums;
@@ -114,6 +115,38 @@ internal sealed class XmlProcessorStub : IFiscalDocumentXmlProcessor
         ReceivedBytes = originalContent.ToArray();
         DuringProcessing?.Invoke();
         return Task.FromResult(Result);
+    }
+}
+
+internal sealed class EventProcessingStoreStub : IFiscalDocumentEventProcessingStore
+{
+    public OriginalFiscalDocumentContent? Original { get; set; }
+    public EventProcessingWriteStatus WriteStatus { get; set; } = EventProcessingWriteStatus.Recorded;
+    public int ReadCalls { get; private set; }
+    public int WriteCalls { get; private set; }
+    public FiscalDocumentIngested? WrittenEvent { get; private set; }
+    public FiscalDocumentProcessingSummary? WrittenSummary { get; private set; }
+    public CancellationToken LastToken { get; private set; }
+
+    public Task<OriginalFiscalDocumentContent?> GetOriginalContentAsync(
+        Guid documentId,
+        CancellationToken cancellationToken)
+    {
+        ReadCalls++;
+        LastToken = cancellationToken;
+        return Task.FromResult(Original);
+    }
+
+    public Task<EventProcessingWriteResult> RecordAsync(
+        FiscalDocumentIngested ingestionEvent,
+        FiscalDocumentProcessingSummary? summary,
+        CancellationToken cancellationToken)
+    {
+        WriteCalls++;
+        LastToken = cancellationToken;
+        WrittenEvent = ingestionEvent;
+        WrittenSummary = summary;
+        return Task.FromResult(new EventProcessingWriteResult(WriteStatus));
     }
 }
 

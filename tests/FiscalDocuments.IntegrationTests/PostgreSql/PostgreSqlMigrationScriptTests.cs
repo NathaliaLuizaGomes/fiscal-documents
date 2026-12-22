@@ -78,6 +78,8 @@ public sealed partial class PostgreSqlIntegrationTests
         startInfo.Environment["RABBITMQ_VHOST"] = "synthetic";
         startInfo.Environment["RABBITMQ_AMQP_PORT"] = "5672";
         startInfo.Environment["RABBITMQ_MANAGEMENT_PORT"] = "15672";
+        startInfo.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"] = "0";
+        startInfo.Environment["MSBUILDDISABLENODEREUSE"] = "1";
         startInfo.Environment.Remove("ConnectionStrings__FiscalDocuments");
 
         using var process = Process.Start(startInfo)
