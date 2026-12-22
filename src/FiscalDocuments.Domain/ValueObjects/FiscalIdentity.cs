@@ -1,5 +1,6 @@
 using System.Globalization;
 using FiscalDocuments.Domain.Enums;
+using FiscalDocuments.Domain.Text;
 
 namespace FiscalDocuments.Domain.ValueObjects;
 
@@ -114,10 +115,11 @@ public sealed class FiscalIdentity : IEquatable<FiscalIdentity>
 
         if (normalizedValue.Length == 0
             || normalizedValue.Length > maximumLength
-            || normalizedValue.Any(char.IsControl))
+            || normalizedValue.Any(char.IsControl)
+            || !UnicodeText.IsWellFormedWithoutNull(normalizedValue))
         {
             throw new ArgumentException(
-                "The NFSe identity component is empty, too long, or contains control characters.",
+                "The NFSe identity component is empty, too long, or contains invalid characters.",
                 parameterName);
         }
 

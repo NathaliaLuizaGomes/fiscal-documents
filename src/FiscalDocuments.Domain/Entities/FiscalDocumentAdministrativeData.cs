@@ -1,3 +1,5 @@
+using FiscalDocuments.Domain.Text;
+
 namespace FiscalDocuments.Domain.Entities;
 
 public sealed record FiscalDocumentAdministrativeData
@@ -78,10 +80,11 @@ public sealed record FiscalDocumentAdministrativeData
 
         if (normalizedValue.Length == 0
             || normalizedValue.Length > MaximumTaxIdentifierLength
-            || normalizedValue.Any(char.IsControl))
+            || normalizedValue.Any(char.IsControl)
+            || !UnicodeText.IsWellFormedWithoutNull(normalizedValue))
         {
             throw new ArgumentException(
-                "The tax identifier is empty, too long, or contains control characters.",
+                "The tax identifier is empty, too long, or contains invalid characters.",
                 parameterName);
         }
 
@@ -121,10 +124,12 @@ public sealed record FiscalDocumentAdministrativeData
 
         var normalizedValue = value.Trim();
 
-        if (normalizedValue.Length == 0 || normalizedValue.Length > MaximumDescriptionLength)
+        if (normalizedValue.Length == 0
+            || normalizedValue.Length > MaximumDescriptionLength
+            || !UnicodeText.IsWellFormedWithoutNull(normalizedValue))
         {
             throw new ArgumentException(
-                "The description must contain between 1 and 500 characters.",
+                "The description must contain between 1 and 500 valid characters.",
                 nameof(value));
         }
 

@@ -138,6 +138,39 @@ public sealed class AdministrativeFiscalDocumentTests
     }
 
     [Test]
+    public async Task AdministrativeOperations_InvalidText_IsRejectedBeforePersistence()
+    {
+        var store = new AdministrativeStoreStub();
+        var invalidActor = new TestActor("actor\0id");
+        var clock = new FixedTimeProvider(TestData.Now);
+        var update = new UpdateFiscalDocumentCommandHandler(store, invalidActor, clock);
+        var delete = new DeleteFiscalDocumentCommandHandler(store, invalidActor, clock);
+
+        var invalidUpdate = await update.Handle(TestData.Request(Guid.NewGuid()), CancellationToken.None);
+        var invalidDelete = await delete.Handle(new DeleteFiscalDocumentCommand(Guid.NewGuid(), "v1"), CancellationToken.None);
+        var invalidReason = await Update(store).Handle(TestData.Request(Guid.NewGuid()) with { Reason = "bad\ud800" }, CancellationToken.None);
+
+        Assert.That(invalidUpdate.Error, Is.EqualTo(ApplicationError.UnauthorizedAdministrativeOperation));
+        Assert.That(invalidDelete.Error, Is.EqualTo(ApplicationError.UnauthorizedAdministrativeOperation));
+        Assert.That(invalidReason.Error, Is.EqualTo(ApplicationError.InvalidInput));
+        Assert.That(store.LoadCalls, Is.Zero);
+    }
+
+    [Test]
+    public async Task AdministrativeOperations_MalformedActorAndNullReason_AreRejected()
+    {
+        var store = new AdministrativeStoreStub();
+        var delete = new DeleteFiscalDocumentCommandHandler(store, new TestActor("\ud800"), new FixedTimeProvider(TestData.Now));
+
+        var invalidActor = await delete.Handle(new DeleteFiscalDocumentCommand(Guid.NewGuid(), "v1"), CancellationToken.None);
+        var invalidReason = await Update(store).Handle(TestData.Request(Guid.NewGuid()) with { Reason = "bad\0reason" }, CancellationToken.None);
+
+        Assert.That(invalidActor.Error, Is.EqualTo(ApplicationError.UnauthorizedAdministrativeOperation));
+        Assert.That(invalidReason.Error, Is.EqualTo(ApplicationError.InvalidInput));
+        Assert.That(store.LoadCalls, Is.Zero);
+    }
+
+    [Test]
     public async Task Update_NotFound_ReturnsExplicitError()
     {
         var result = await Update(new AdministrativeStoreStub())

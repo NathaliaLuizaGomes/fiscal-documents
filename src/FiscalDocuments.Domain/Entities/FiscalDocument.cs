@@ -68,6 +68,39 @@ public sealed class FiscalDocument
             createdAt);
     }
 
+    public static FiscalDocument Reconstitute(
+        Guid id,
+        FiscalIdentity? identity,
+        ContentHash? contentHash,
+        FiscalDocumentAdministrativeData? administrativeData,
+        DateTimeOffset createdAt,
+        DateTimeOffset? updatedAt)
+    {
+        if (id == Guid.Empty)
+        {
+            throw new ArgumentOutOfRangeException(nameof(id));
+        }
+
+        ArgumentNullException.ThrowIfNull(identity);
+        ArgumentNullException.ThrowIfNull(contentHash);
+        ArgumentNullException.ThrowIfNull(administrativeData);
+        ValidateUtcTimestamp(createdAt, nameof(createdAt));
+
+        if (updatedAt is not null)
+        {
+            ValidateUtcTimestamp(updatedAt.Value, nameof(updatedAt));
+            if (updatedAt.Value <= createdAt)
+            {
+                throw new ArgumentOutOfRangeException(nameof(updatedAt));
+            }
+        }
+
+        return new FiscalDocument(id, identity, contentHash, administrativeData, createdAt)
+        {
+            UpdatedAt = updatedAt
+        };
+    }
+
     public bool UpdateAdministrativeData(
         FiscalDocumentAdministrativeData administrativeData,
         DateTimeOffset updatedAt)

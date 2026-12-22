@@ -47,6 +47,8 @@ Identidade e hash são liberados após exclusão física; reingestão futura ger
 
 Na futura implementação EF Core 10/Npgsql deverão ser verificadas materialização de `FiscalDocument` sem quebrar encapsulamento, mapeamento e reconstituição de `FiscalIdentity` e `ContentHash` (em especial NFSe), preservação do offset original de emissão, mapeamento `DateTimeOffset`/PostgreSQL e precisão temporal, índices e unicidade, controle de concorrência, XML em armazenamento separado e projeções de listagem que não carreguem XML. A Application não expõe `DbContext`, `IQueryable` nem tipos de banco.
 
+**Evolução da fase 3A:** a estrutura EF Core/Npgsql e a migration foram modeladas conforme o ADR 0003, com modelos separados, reconstituição explícita do agregado e timestamps em ticks UTC para preservar precisão e offset. Com aprovação específica, foram restringidos NUL e UTF-16 malformado nos campos documentados naquele ADR. Os contratos dos stores não mudaram. Sua implementação concreta, atomicidade, consultas e validações com PostgreSQL real continuam pendentes.
+
 ## Consequências e limitações
 
 - A implementação atual define orquestração e contratos, não parsers, persistência, Outbox, consumidores, autorização ou auditoria física.

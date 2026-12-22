@@ -86,6 +86,7 @@ public sealed class QueryFiscalDocumentsTests
             new(PageNumber: int.MaxValue, PageSize: 100),
             new(IssuedFrom: TestData.Issued, IssuedBefore: TestData.Issued),
             new(TaxId: " "),
+            new(TaxId: "invalid\ud800"),
             new(StateCode: "ZZ"),
             new(Type: (FiscalDocumentType)99)
         };

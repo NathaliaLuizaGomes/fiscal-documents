@@ -105,6 +105,16 @@ public sealed class FiscalDocumentAdministrativeDataTests
     }
 
     [Test]
+    public void Create_ZeroUtcTicksWithPositiveOffset_RejectsDefaultInstant()
+    {
+        var sameInstantAsDefault = DateTimeOffset.MinValue.ToOffset(TimeSpan.FromHours(14));
+
+        Assert.That(sameInstantAsDefault.UtcTicks, Is.Zero);
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => FiscalDocumentAdministrativeData.Create("issuer-1", sameInstantAsDefault));
+    }
+
+    [Test]
     public void Create_EmptyDescription_ThrowsArgumentException()
     {
         Assert.Throws<ArgumentException>(
@@ -118,6 +128,24 @@ public sealed class FiscalDocumentAdministrativeDataTests
 
         Assert.Throws<ArgumentException>(
             () => FiscalDocumentAdministrativeData.Create("issuer-1", IssuedAt, description: description));
+    }
+
+    [Test]
+    public void Create_InvalidUnicodeOrNullCharacter_RejectsAffectedFields()
+    {
+        Assert.Throws<ArgumentException>(() => FiscalDocumentAdministrativeData.Create("x\ud800", IssuedAt));
+        Assert.Throws<ArgumentException>(() => FiscalDocumentAdministrativeData.Create("issuer", IssuedAt, recipientTaxId: "\udc00"));
+        Assert.Throws<ArgumentException>(() => FiscalDocumentAdministrativeData.Create("issuer", IssuedAt, description: "x\0y"));
+        Assert.Throws<ArgumentException>(() => FiscalDocumentAdministrativeData.Create("issuer", IssuedAt, description: "x\ud800"));
+    }
+
+    [Test]
+    public void Create_ValidSupplementaryUnicode_PreservesText()
+    {
+        var data = FiscalDocumentAdministrativeData.Create("tax-\U0001F600", IssuedAt, description: "note-\U0001F600");
+
+        Assert.That(data.IssuerTaxId, Is.EqualTo("tax-\U0001F600"));
+        Assert.That(data.Description, Is.EqualTo("note-\U0001F600"));
     }
 
     [Test]

@@ -2,6 +2,7 @@ using FiscalDocuments.Application.Abstractions.Persistence;
 using FiscalDocuments.Application.Common.Errors;
 using FiscalDocuments.Application.Common.Pagination;
 using FiscalDocuments.Domain.Entities;
+using FiscalDocuments.Domain.Text;
 using MediatR;
 
 namespace FiscalDocuments.Application.Documents.List;
@@ -34,7 +35,8 @@ public sealed class ListFiscalDocumentsQueryHandler(IFiscalDocumentReadStore sto
             taxId = query.TaxId.Trim();
             if (taxId.Length == 0
                 || taxId.Length > FiscalDocumentAdministrativeData.MaximumTaxIdentifierLength
-                || taxId.Any(char.IsControl))
+                || taxId.Any(char.IsControl)
+                || !UnicodeText.IsWellFormedWithoutNull(taxId))
             {
                 return ApplicationResult<PagedResult<FiscalDocumentListItem>>.Failure(ApplicationError.InvalidInput);
             }

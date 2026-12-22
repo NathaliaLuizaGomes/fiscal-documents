@@ -2,6 +2,7 @@ using FiscalDocuments.Application.Abstractions.Persistence;
 using FiscalDocuments.Application.Abstractions.Security;
 using FiscalDocuments.Application.Common.Errors;
 using FiscalDocuments.Domain.Entities;
+using FiscalDocuments.Domain.Text;
 using MediatR;
 
 namespace FiscalDocuments.Application.Documents.Update;
@@ -33,13 +34,14 @@ public sealed class UpdateFiscalDocumentCommandHandler(
         }
 
         var actor = currentActor.ActorId?.Trim();
-        if (string.IsNullOrEmpty(actor))
+        if (string.IsNullOrEmpty(actor) || !UnicodeText.IsWellFormedWithoutNull(actor))
         {
             return ApplicationResult<UpdateFiscalDocumentResult>.Failure(ApplicationError.UnauthorizedAdministrativeOperation);
         }
 
         var reason = request.Reason?.Trim();
-        if (string.IsNullOrEmpty(reason) || reason.Length > MaximumReasonLength)
+        if (string.IsNullOrEmpty(reason) || reason.Length > MaximumReasonLength
+            || !UnicodeText.IsWellFormedWithoutNull(reason))
         {
             return ApplicationResult<UpdateFiscalDocumentResult>.Failure(ApplicationError.InvalidInput);
         }

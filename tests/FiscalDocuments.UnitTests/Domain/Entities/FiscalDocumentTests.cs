@@ -70,6 +70,60 @@ public sealed class FiscalDocumentTests
     }
 
     [Test]
+    public void Reconstitute_ValidState_PreservesIdentityAndExactTimestamps()
+    {
+        var id = Guid.NewGuid();
+        var updatedAt = CreatedAt.AddTicks(1);
+
+        var document = FiscalDocument.Reconstitute(id, CreateIdentity(), CreateHash(), CreateData(), CreatedAt, updatedAt);
+
+        Assert.That(document.Id, Is.EqualTo(id));
+        Assert.That(document.CreatedAt, Is.EqualTo(CreatedAt));
+        Assert.That(document.UpdatedAt, Is.EqualTo(updatedAt));
+        Assert.That(document.IssuedAt.EqualsExact(IssuedAt), Is.True);
+    }
+
+    [Test]
+    public void Reconstitute_InvalidIdOrTimestamps_RejectsState()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FiscalDocument.Reconstitute(Guid.Empty, CreateIdentity(), CreateHash(), CreateData(), CreatedAt, null));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FiscalDocument.Reconstitute(Guid.NewGuid(), CreateIdentity(), CreateHash(), CreateData(), CreatedAt, CreatedAt));
+        Assert.Throws<ArgumentException>(() =>
+            FiscalDocument.Reconstitute(Guid.NewGuid(), CreateIdentity(), CreateHash(), CreateData(), CreatedAt,
+                CreatedAt.AddTicks(1).ToOffset(TimeSpan.FromHours(1))));
+    }
+
+    [Test]
+    public void Reconstitute_UtcTimestampBoundaries_PreserveExactTicks()
+    {
+        var min = new DateTimeOffset(1, TimeSpan.Zero);
+        var max = DateTimeOffset.MaxValue;
+
+        var first = FiscalDocument.Reconstitute(Guid.NewGuid(), CreateIdentity(), CreateHash(), CreateData(), min, min.AddTicks(1));
+        var last = FiscalDocument.Reconstitute(Guid.NewGuid(), CreateIdentity(), CreateHash(), CreateData(), max.AddTicks(-1), max);
+
+        Assert.That(first.CreatedAt.UtcTicks, Is.EqualTo(1));
+        Assert.That(first.UpdatedAt!.Value.UtcTicks, Is.EqualTo(2));
+        Assert.That(last.CreatedAt.UtcTicks, Is.EqualTo(DateTime.MaxValue.Ticks - 1));
+        Assert.That(last.UpdatedAt!.Value.UtcTicks, Is.EqualTo(DateTime.MaxValue.Ticks));
+    }
+
+    [Test]
+    public void Reconstitute_DefaultAndNonIncreasingTimestamps_AreRejected()
+    {
+        var min = new DateTimeOffset(1, TimeSpan.Zero);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FiscalDocument.Reconstitute(Guid.NewGuid(), CreateIdentity(), CreateHash(), CreateData(), default, null));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FiscalDocument.Reconstitute(Guid.NewGuid(), CreateIdentity(), CreateHash(), CreateData(), min, default(DateTimeOffset)));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FiscalDocument.Reconstitute(Guid.NewGuid(), CreateIdentity(), CreateHash(), CreateData(), min, min));
+    }
+
+    [Test]
     public void UpdateAdministrativeData_ChangedValues_UpdatesAllEditableFieldsAndPreservesOriginalIdentity()
     {
         var identity = CreateIdentity();

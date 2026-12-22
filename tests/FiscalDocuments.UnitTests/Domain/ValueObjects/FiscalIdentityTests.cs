@@ -120,6 +120,15 @@ public sealed class FiscalIdentityTests
     }
 
     [Test]
+    public void CreateNfse_MalformedUnicode_IsRejectedWhileValidPairsArePreserved()
+    {
+        Assert.Throws<ArgumentException>(() => FiscalIdentity.CreateNfse("scope\ud800", "id"));
+        Assert.Throws<ArgumentException>(() => FiscalIdentity.CreateNfse("scope", "\udc00id"));
+        var valid = FiscalIdentity.CreateNfse("scope\U0001F600", "id");
+        Assert.That(valid.CanonicalValue, Does.Contain("\U0001F600"));
+    }
+
+    [Test]
     public void ToString_DoesNotExposeTheFiscalIdentifier()
     {
         var identity = FiscalIdentity.Create(FiscalDocumentType.NFe, SyntheticAccessKey);

@@ -1,6 +1,6 @@
 # FiscalDocuments
 
-Projeto de desafio técnico para uma API de documentos fiscais brasileiros. Nesta fase, o repositório contém a estrutura inicial da solução e a infraestrutura local de PostgreSQL e RabbitMQ; a API ainda não integra esses serviços.
+Projeto de desafio técnico para uma API de documentos fiscais brasileiros. A solução inclui uma modelagem inicial de persistência EF Core/PostgreSQL e infraestrutura local de PostgreSQL e RabbitMQ; a API ainda não integra esses serviços.
 
 ## Sistemas operacionais e pré-requisitos
 
@@ -55,9 +55,23 @@ Execute na raiz do repositório, independentemente da IDE:
 
 ```text
 dotnet restore FiscalDocuments.slnx
+dotnet tool restore
 dotnet build FiscalDocuments.slnx --configuration Release
 dotnet test FiscalDocuments.slnx --configuration Release
 ```
+
+### Modelo e migrations
+
+O banco deve usar UTF-8. A factory de design-time gera modelo e SQL sem conexão; a ferramenta está fixada no manifesto local. Para inspecionar a migration inicial sem aplicá-la:
+
+```text
+dotnet ef migrations script --project src/FiscalDocuments.Infrastructure --startup-project src/FiscalDocuments.Infrastructure
+dotnet ef migrations has-pending-model-changes --project src/FiscalDocuments.Infrastructure --startup-project src/FiscalDocuments.Infrastructure
+```
+
+Uma conexão autorizada poderá ser fornecida externamente por `ConnectionStrings__FiscalDocuments`; o `.env` do Compose não é carregado automaticamente pela aplicação .NET. Não inclua credenciais em arquivos versionados, comandos registrados ou logs. Nenhuma migration é aplicada automaticamente; antes de aplicá-la, confirme o banco de destino e revise o SQL. A API e o Worker ainda não registram o contexto, e os stores não estão implementados.
+
+O modelo, as restrições, os trade-offs de precisão, os controles de segurança e as pendências de validação com PostgreSQL real estão no [ADR 0003](docs/adr/0003-postgresql-persistence-and-ef-core-modeling.md). Os testes atuais de metadados e mapeamentos não substituem testes de integração com PostgreSQL.
 
 Para executar API e Worker, use terminais separados:
 

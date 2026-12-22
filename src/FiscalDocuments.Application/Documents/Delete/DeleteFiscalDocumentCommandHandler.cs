@@ -1,6 +1,7 @@
 using FiscalDocuments.Application.Abstractions.Persistence;
 using FiscalDocuments.Application.Abstractions.Security;
 using FiscalDocuments.Application.Common.Errors;
+using FiscalDocuments.Domain.Text;
 using MediatR;
 
 namespace FiscalDocuments.Application.Documents.Delete;
@@ -30,7 +31,7 @@ public sealed class DeleteFiscalDocumentCommandHandler(
         }
 
         var actor = currentActor.ActorId?.Trim();
-        if (string.IsNullOrEmpty(actor))
+        if (string.IsNullOrEmpty(actor) || !UnicodeText.IsWellFormedWithoutNull(actor))
         {
             return ApplicationResult<DeleteFiscalDocumentResult>.Failure(ApplicationError.UnauthorizedAdministrativeOperation);
         }
