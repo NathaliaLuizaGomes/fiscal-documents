@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exemplo sintético para extração; não é documento fiscal autorizado. -->
+<NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+  <infNFe versao="4.00" Id="NFe00000000000000000000000000000000000000000001">
+    <ide><dhEmi>2025-01-02T10:30:00-03:00</dhEmi></ide>
+    <emit><CNPJ>00000000000000</CNPJ><enderEmit><UF>SP</UF></enderEmit></emit>
+    <dest><CPF>00000000000</CPF></dest>
+    <total><ICMSTot><vNF>123.45</vNF></ICMSTot></total>
+  </infNFe>
+</NFe>

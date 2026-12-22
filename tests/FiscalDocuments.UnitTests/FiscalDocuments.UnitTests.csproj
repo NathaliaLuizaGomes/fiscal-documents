@@ -17,8 +17,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\samples\xml\**\*.xml" Link="samples\xml\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\FiscalDocuments.Domain\FiscalDocuments.Domain.csproj" />
     <ProjectReference Include="..\..\src\FiscalDocuments.Application\FiscalDocuments.Application.csproj" />
+    <ProjectReference Include="..\..\src\FiscalDocuments.Infrastructure\FiscalDocuments.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

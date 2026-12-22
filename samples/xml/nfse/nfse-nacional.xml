@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exemplo sintético para extração; não é documento fiscal autorizado. -->
+<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+  <infNFSe Id="NFS00000000000000000000000000000000000000000000000005">
+    <dhProc>2025-01-02T10:30:00-03:00</dhProc>
+    <DPS versao="1.01">
+      <infDPS>
+        <prest><CNPJ>00000000000000</CNPJ></prest>
+        <toma><CPF>00000000000</CPF></toma>
+        <valores><vServPrest><vServ>87.25</vServ></vServPrest></valores>
+      </infDPS>
+    </DPS>
+  </infNFSe>
+</NFSe>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exemplo sintético; o protocolo não comprova autorização fiscal. -->
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe versao="4.00" Id="NFe00000000000000000000000000000000000000000002">
+      <ide><dhEmi>2025-01-02T10:30:00-03:00</dhEmi></ide>
+      <emit><CNPJ>00000000000000</CNPJ><enderEmit><UF>SP</UF></enderEmit></emit>
+      <total><ICMSTot><vNF>123.45</vNF></ICMSTot></total>
+    </infNFe>
+  </NFe>
+  <protNFe versao="4.00"><infProt><chNFe>00000000000000000000000000000000000000000002</chNFe></infProt></protNFe>
+</nfeProc>

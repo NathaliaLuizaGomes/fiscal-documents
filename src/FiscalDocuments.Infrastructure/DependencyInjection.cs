@@ -1,6 +1,9 @@
 using FiscalDocuments.Application.Abstractions.Persistence;
+using FiscalDocuments.Application.Abstractions.Xml;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Persistence.Stores;
+using FiscalDocuments.Infrastructure.Xml;
+using FiscalDocuments.Infrastructure.Xml.Strategies;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -18,6 +21,11 @@ public static class DependencyInjection
         services.TryAddScoped<IFiscalDocumentIngestionStore, FiscalDocumentIngestionStore>();
         services.TryAddScoped<IFiscalDocumentReadStore, FiscalDocumentReadStore>();
         services.TryAddScoped<IFiscalDocumentAdministrativeStore, FiscalDocumentAdministrativeStore>();
+        services.TryAddSingleton<NFeXmlStrategy>();
+        services.TryAddSingleton<CTeXmlStrategy>();
+        services.TryAddSingleton<NFSeXmlStrategy>();
+        services.TryAddSingleton<FiscalXmlStrategyFactory>();
+        services.TryAddSingleton<IFiscalDocumentXmlProcessor, FiscalXmlProcessor>();
         return services;
     }
 

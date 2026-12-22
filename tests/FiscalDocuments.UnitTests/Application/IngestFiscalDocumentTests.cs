@@ -74,6 +74,19 @@ public sealed class IngestFiscalDocumentTests
     }
 
     [Test]
+    public async Task Execute_AtDefaultMaximumSize_IsAccepted()
+    {
+        var handler = new IngestFiscalDocumentCommandHandler(
+            new IngestionStoreStub(), new XmlProcessorStub(), new FixedTimeProvider(TestData.Now));
+
+        var result = await handler.Handle(
+            new IngestFiscalDocumentCommand(new byte[IngestFiscalDocumentCommandHandler.DefaultMaximumBytes]),
+            CancellationToken.None);
+
+        Assert.That(result.IsSuccess, Is.True);
+    }
+
+    [Test]
     public async Task Execute_ExistingHash_ReturnsExistingWithoutParsingOrWriting()
     {
         var existingId = Guid.NewGuid();

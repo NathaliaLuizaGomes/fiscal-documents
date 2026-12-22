@@ -107,6 +107,26 @@ docker compose stop
 
 Também é possível executar `docker compose down`: isso remove containers e a rede do projeto, mas preserva os named volumes. Não use `docker compose down -v` se quiser manter os dados.
 
+## Processamento XML
+
+O processador da Infrastructure está integrado ao caso de uso de ingestão e disponível em `AddInfrastructure`; API e Worker ainda não o configuram. Os perfis implementados são subconjuntos para extração:
+
+| Tipo | Perfis e namespace |
+|---|---|
+| NFe 4.00 | `NFe` e `nfeProc`, `http://www.portalfiscal.inf.br/nfe` |
+| CTe 4.00 | `CTe` e `cteProc`, `http://www.portalfiscal.inf.br/cte` |
+| NFS-e nacional 1.01 | `NFSe`, `http://www.sped.fazenda.gov.br/nfse`; somente prestador com identificador |
+
+Para NFe e CTe, somente chaves de acesso com 44 dígitos ASCII são aceitas. Os [schemas oficiais NFe](https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=2ZYbFrRFKL8%3D) e [CTe](https://www.cte.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=2oAI3pZFSWk%3D) também permitem chaves alfanuméricas, cujo suporte depende de evolução futura do Domain e da persistência. Essa restrição é distinta dos identificadores fiscais administrativos, que continuam aceitando letras. Conforme o [schema nacional NFS-e 1.01](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/esquemas-xsd-v1.01-20260209.zip/@@download/file), o prestador pode ser informado somente por `cNaoNIF`; esse perfil não é suportado aqui e exige revisão futura do modelo e schema.
+
+Os exemplos em `samples/xml/nfe`, `samples/xml/cte` e `samples/xml/nfse` são sintéticos e poderão servir a testes futuros de Swagger e Demo UI. Demonstram apenas a estrutura mínima extraída: não são documentos completos validados por XSD, não contêm certificados reais e não representam autorização fiscal. Não há suporte genérico a layouts municipais, DPS isolada, RPS ou eventos.
+
+A leitura proíbe DTD e resolução externa, limita caracteres, profundidade e quantidade de nós e preserva os bytes originais. A Application limita a entrada a 5 MiB por padrão. O processamento valida XML bem-formado e estrutura mínima, mas não valida integralmente o XSD, regras fiscais, assinaturas ou autenticidade. Mapeamento, fontes, limites e demais restrições estão no [ADR 0004](docs/adr/0004-secure-fiscal-xml-processing.md).
+
+Na NFS-e nacional 1.01, `IssuedAt` utiliza `infNFSe/dhProc` como aproximação aprovada: o XSD o descreve como instante de validação da DPS e geração da NFS-e, não como um campo denominado data de emissão. `infDPS/dhEmi` é a emissão da declaração, não da nota. Os filtros por emissão usam `dhProc` nesse perfil.
+
+Os perfis suportados, erros e essa aproximação temporal deverão ser documentados no Swagger quando a API de ingestão for implementada. O processamento não depende de comunicação com a SEFAZ.
+
 ## Segurança e produção
 
 Esta configuração é destinada exclusivamente ao desenvolvimento local: credenciais são carregadas do `.env`, portas são vinculadas ao loopback e volumes locais preservam dados entre execuções. Isso não substitui controles de produção. Um ambiente produtivo requer, entre outros aspectos, gestão segura de segredos, rede e TLS apropriados, controle de acesso, backups testados, monitoramento, política de atualização e planejamento de alta disponibilidade.

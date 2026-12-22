@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exemplo sintético para extração; não é documento fiscal autorizado. -->
+<CTe xmlns="http://www.portalfiscal.inf.br/cte">
+  <infCte versao="4.00" Id="CTe00000000000000000000000000000000000000000003">
+    <ide><dhEmi>2025-01-02T13:30:00+00:00</dhEmi></ide>
+    <emit><CNPJ>00000000000000</CNPJ><enderEmit><UF>RJ</UF></enderEmit></emit>
+    <rem><CNPJ>00000000000001</CNPJ></rem>
+    <vPrest><vTPrest>25.50</vTPrest></vPrest>
+  </infCte>
+</CTe>
