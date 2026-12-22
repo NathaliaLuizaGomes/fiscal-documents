@@ -4,9 +4,9 @@ Projeto de desafio técnico para uma API de documentos fiscais brasileiros. A so
 
 ## Sistemas operacionais e pré-requisitos
 
-A configuração destina-se a Windows x64, macOS x64/ARM64 e Linux x64/ARM64, com .NET SDK `10.0.405` (versão definida em `global.json`) e Docker Compose. O Rider é opcional; a solução também pode ser compilada, testada e executada pela .NET CLI.
+A configuração destina-se a Windows x64, macOS x64/ARM64 e Linux x64/ARM64, com .NET SDK `10.0.405` (versão definida em `global.json`). Docker Compose é uma opção para a infraestrutura local; Docker com daemon ativo é necessário aos testes PostgreSQL com Testcontainers. O Rider é opcional; a solução também pode ser compilada, testada e executada pela .NET CLI. Docker não será obrigatório para executar a aplicação final quando os serviços necessários forem disponibilizados por outros meios.
 
-- **Windows x64:** instale o .NET SDK e o Docker Desktop. Configure o backend WSL 2 e use **Linux containers**; as imagens deste Compose são Linux, não Windows containe–rs.
+- **Windows x64:** instale o .NET SDK e o Docker Desktop. Configure o backend WSL 2 e use **Linux containers**; as imagens deste Compose são Linux, não Windows containers.
 - **macOS x64/ARM64:** instale o .NET SDK e o Docker Desktop para Mac.
 - **Linux x64/ARM64:** instale o .NET SDK, o Docker Engine e o plugin Docker Compose.
 
@@ -60,6 +60,19 @@ dotnet build FiscalDocuments.slnx --configuration Release
 dotnet test FiscalDocuments.slnx --configuration Release
 ```
 
+### Testes com PostgreSQL
+
+Os testes NUnit da categoria `PostgreSql` usam Testcontainers 4.17.0 e `postgres:17.12-bookworm`, com Docker ativo e acesso à imagem. Cada execução do projeto de testes cria um container descartável, com senha sintética aleatória e porta dinâmica vinculada a loopback. A migration existente é aplicada automaticamente **somente nesse banco descartável**; nenhum banco de desenvolvimento é usado. O container é descartado ao final, inclusive após falhas normais dos testes.
+
+A fixture compartilha o container na execução e limpa as tabelas entre testes; sua execução é não paralela, mas os testes de concorrência usam `DbContext`s independentes e sincronização explícita. O módulo padrão desativa garantias de durabilidade para velocidade; esta fixture reabilita `fsync`, `full_page_writes` e `synchronous_commit`. Não são simulados quedas do servidor ou falhas de disco. A vinculação loopback pressupõe acesso ao daemon Docker local.
+
+```text
+dotnet test FiscalDocuments.slnx --configuration Release --filter "Category!=PostgreSql"
+dotnet test tests/FiscalDocuments.IntegrationTests --configuration Release --filter "Category=PostgreSql"
+```
+
+O primeiro comando executa os testes sem Docker; o segundo executa somente a categoria PostgreSQL. A suíte completa inclui a categoria PostgreSQL e falha caso o Docker necessário não esteja disponível; esses testes não são ignorados automaticamente.
+
 ### Modelo e migrations
 
 O banco deve usar UTF-8. A factory de design-time gera modelo e SQL sem conexão; a ferramenta está fixada no manifesto local. Para inspecionar a migration inicial sem aplicá-la:
@@ -69,11 +82,11 @@ dotnet ef migrations script --project src/FiscalDocuments.Infrastructure --start
 dotnet ef migrations has-pending-model-changes --project src/FiscalDocuments.Infrastructure --startup-project src/FiscalDocuments.Infrastructure
 ```
 
-Uma conexão autorizada poderá ser fornecida externamente por `ConnectionStrings__FiscalDocuments`; o `.env` do Compose não é carregado automaticamente pela aplicação .NET. Não inclua credenciais em arquivos versionados, comandos registrados ou logs. Nenhuma migration é aplicada automaticamente; antes de aplicá-la, confirme o banco de destino e revise o SQL. A API e o Worker ainda não registram o contexto.
+Uma conexão autorizada poderá ser fornecida externamente por `ConnectionStrings__FiscalDocuments`; o `.env` do Compose não é carregado automaticamente pela aplicação .NET. Não inclua credenciais em arquivos versionados, comandos registrados ou logs. A aplicação não aplica migrations automaticamente; a fixture de testes aplica a migration somente no container descartável. Antes de aplicar uma migration em outro ambiente autorizado, confirme o banco de destino e revise o SQL. A API e o Worker ainda não registram o contexto.
 
-O modelo, as restrições, os trade-offs de precisão, os controles de segurança e as pendências de validação com PostgreSQL real estão no [ADR 0003](docs/adr/0003-postgresql-persistence-and-ef-core-modeling.md). Os testes atuais de metadados e mapeamentos não substituem testes de integração com PostgreSQL.
+O modelo, as restrições, os trade-offs de precisão, os controles de segurança e os cenários validados com PostgreSQL real estão no [ADR 0003](docs/adr/0003-postgresql-persistence-and-ef-core-modeling.md). Os testes de metadados e mapeamentos sem banco continuam distintos dos testes PostgreSQL.
 
-Os três stores da Application estão implementados e registráveis por `AddInfrastructure`, mas ainda não estão configurados na API ou no Worker. As garantias de concorrência, transação e consultas ainda precisam de testes contra PostgreSQL real na fase 3C; a Outbox não possui publisher.
+Os três stores da Application estão implementados e registráveis por `AddInfrastructure`, mas ainda não estão configurados na API ou no Worker. Testes PostgreSQL exercitam consultas, concorrência, rollback, integridade e idempotência nos cenários descritos no ADR 0003; não demonstram comportamento sob todas as falhas ou cargas. A Outbox não possui publisher.
 
 A Application exige um ator válido para excluir documentos. Autenticação e autorização concretas ainda deverão ser implementadas na API. As auditorias de atualizações anteriores são preservadas, mas não existe auditoria durável específica de exclusão: sua ausência é uma decisão de escopo, pois o enunciado não a exige. Essa auditoria poderá ser considerada como melhoria futura.
 

@@ -1,6 +1,6 @@
+using FiscalDocuments.Application.Abstractions.Persistence;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Persistence.Stores;
-using FiscalDocuments.Application.Abstractions.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;

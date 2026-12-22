@@ -1,6 +1,6 @@
 # ADR 0003: Modelagem PostgreSQL e EF Core
 
-- **Status:** Aceito para a modelagem e os stores da fase 3B; validação em PostgreSQL permanece pendente.
+- **Status:** Aceito para a modelagem e os stores; cenários selecionados foram validados com PostgreSQL real na fase 3C.
 - **Data:** 2026-12-21
 
 ## Contexto e decisão
@@ -26,7 +26,7 @@ Com aprovação explícita, `FiscalDocument.Reconstitute` preserva ID, timestamp
 
 Auditoria e Outbox não têm FK para o documento: seus registros não impedem exclusão física nem são removidos por cascade. Perde-se integridade referencial automática; os stores validam as relações relevantes e preparam a gravação atômica nas respectivas transações. Não há política legal de retenção definida.
 
-CHECKs rejeitam UUID vazio nos identificadores de documento, auditoria e evento, nas referências lógicas de auditoria e Outbox e na versão. O `document_id` do conteúdo não pode ser vazio porque sua FK obrigatória aponta para um documento cujo ID não pode ser vazio. A leitura da versão e a reconstituição rejeitam versão vazia; o EF usa acesso pela propriedade para preservar essa validação na materialização. Essas regras ainda precisam de verificação com PostgreSQL real.
+CHECKs rejeitam UUID vazio nos identificadores de documento, auditoria e evento, nas referências lógicas de auditoria e Outbox e na versão. O `document_id` do conteúdo não pode ser vazio porque sua FK obrigatória aponta para um documento cujo ID não pode ser vazio. A leitura da versão e a reconstituição rejeitam versão vazia; o EF usa acesso pela propriedade para preservar essa validação na materialização. Os testes reais verificam exemplos de IDs e versão vazios, não todas as combinações possíveis.
 
 O payload deve conter somente os dados necessários de `FiscalDocumentIngested`, nunca o agregado ou XML. O tipo `jsonb` não impõe sozinho essa minimização. Na fase 3A a tabela não serializava contratos nem implementava a persistência transacional da Outbox. A política inicialmente deixada em aberto foi decidida na fase 3B, conforme a seção de evolução abaixo. Não há publicação ou garantia de entrega nesta fase.
 
@@ -40,7 +40,7 @@ A identidade NFSe máxima ocupa 654 unidades UTF-16 e até 1.934 bytes UTF-8, in
 
 ## Valores e tempo
 
-O valor monetário é `numeric` sem escala fixa, com CHECK para escala de 0 a 28 e coeficiente absoluto até `79228162514264337593543950335`, limites explícitos de `System.Decimal`. Isso evita arredondamento automático de uma coluna com escala fixa e acomoda valores negativos, zero, nulo e todos os valores do Domain. Uma escala fixa 28 pode produzir representações que o conversor Npgsql não consegue reconstruir para números com muitos dígitos significativos. Round-trip e CHECK reais, inclusive extremos, precisam ser testados no PostgreSQL na fase 3C.
+O valor monetário é `numeric` sem escala fixa, com CHECK para escala de 0 a 28 e coeficiente absoluto até `79228162514264337593543950335`, limites explícitos de `System.Decimal`. Isso evita arredondamento automático de uma coluna com escala fixa e acomoda valores negativos, zero, nulo e todos os valores do Domain. Uma escala fixa 28 pode produzir representações que o conversor Npgsql não consegue reconstruir para números com muitos dígitos significativos. A fase 3C testa igualdade numérica no round-trip de extremos e valores representativos, inclusive entrada com zeros decimais à direita, além da rejeição de um valor fora do limite. Igualdade numérica não comprova preservação da escala decimal; a escala e a representação textual original não são requisitos nem são comprovadas por esses testes.
 
 Todos os instantes são ticks UTC de 100 ns em `bigint`, contados desde 0001-01-01. Emissão inclui `smallint` com offset original em minutos. O par permite reconstruir instante e offset sem perda de ticks, e CHECK limita offset, intervalo UTC e data local. O Domain compara `DateTimeOffset` pelo instante: ticks UTC zero são rejeitados mesmo quando o offset é positivo. O CHECK de emissão também exige pelo menos um tick, aceita offsets de -840 a +840 minutos e exige que a data local permaneça no intervalo .NET. Criação e atualização usam ticks UTC, com atualização estritamente posterior à criação. Auditoria e eventos também usam ticks UTC. Filtros e ordenação futuros devem usar o instante UTC, não o offset.
 
@@ -48,7 +48,7 @@ Essa escolha evita perda da precisão de 100 ns no `timestamptz` de microssegund
 
 ## Concorrência, XML e índices
 
-`version` é UUID opaco, gerado pela aplicação e configurado como concurrency token não gerado pelo banco. O store compara a versão anterior na atualização/exclusão e cria nova versão em cada mutação efetiva. UUID evita dependência de `UpdatedAt`, limita acoplamento a `xmin` e não tem overflow numérico; colisões são extremamente improváveis, não impossíveis. Não há retry automático de atualizações; a comparação atômica ainda requer validação no PostgreSQL real.
+`version` é UUID opaco, gerado pela aplicação e configurado como concurrency token não gerado pelo banco. O store compara a versão anterior na atualização/exclusão e cria nova versão em cada mutação efetiva. UUID evita dependência de `UpdatedAt`, limita acoplamento a `xmin` e não tem overflow numérico; colisões são extremamente improváveis, não impossíveis. Não há retry automático de atualizações; cenários concorrentes com contextos independentes são testados no PostgreSQL real.
 
 O XML é `bytea` separado dos campos administrativos, sem conversão de encoding ou normalização. O relacionamento permite exclusão em cascata e não inclui o conteúdo automaticamente em projeções futuras. O limite de ingestão configurável é aplicado pela Application, atualmente 5 MiB por padrão; não há limite fixo novo no banco. A tabela, sozinha, não garante que o store grave documento, XML e evento na mesma transação.
 
@@ -66,9 +66,9 @@ O Compose local limita portas a loopback, mas não implementa criptografia dos d
 
 ## Limitações e próximos passos
 
-Os testes atuais usam o provider Npgsql para metadados, SQL gerado, classificação e mapeamentos em memória, sem conexão; não comprovam execução SQL, unicidade, constraints, concorrência, round-trip temporal/monetário, atomicidade ou desempenho. A fase 3C deve usar PostgreSQL real isolado por Testcontainers. Publicação da Outbox e mensageria continuam futuras.
+Os testes sem banco usam o provider Npgsql para metadados, SQL gerado, classificação e mapeamentos em memória e não comprovam comportamento relacional. A fase 3C acrescenta testes PostgreSQL real isolados por Testcontainers, descritos abaixo. Publicação da Outbox e mensageria continuam futuras.
 
-São cenários obrigatórios da fase 3C:
+O plano original da fase 3C previa os cenários abaixo. A validação efetivamente realizada está descrita na seção de evolução; nem todas as combinações originalmente previstas foram testadas:
 
 - Round-trip efetivo pelo Npgsql de `decimal.MaxValue`, `decimal.MinValue`, menor decimal positivo, valores negativos, zeros decimais à direita e nulo; rejeição de valores não representáveis por `decimal` e verificação do CHECK.
 - Identidade NFSe com tamanho máximo em bytes UTF-8; caracteres suplementares; diferença de caixa; formas Unicode canonicamente equivalentes, porém ordinalmente distintas; zeros à esquerda; e rejeição de duplicidades reais.
@@ -108,17 +108,13 @@ Escritas exigem contexto sem alterações pendentes e sem transação EF ou ambi
 
 Os stores não adicionam logs nem analisam mensagens textuais de erros. A composição definitiva deve configurar logging de EF Core/Npgsql e tratamento centralizado para não registrar parâmetros, objetos ou exceções que contenham dados sensíveis. Desabilitar `EnableSensitiveDataLogging`, `Include Error Detail` e `Log Parameters` é necessário, mas não garante por si só a segurança de todas as mensagens ou provedores de log.
 
-### Plano obrigatório da fase 3C
+### Validação da fase 3C
 
-Todos os cenários abaixo permanecem **não executados contra PostgreSQL real**:
+A fixture NUnit `PostgreSql` inicia um container descartável `postgres:17.12-bookworm` com Testcontainers.PostgreSql 4.17.0 (MIT), porta dinâmica em loopback e senha aleatória. Aplica a migration existente em banco vazio; o container é compartilhado por uma fixture não paralela, que limpa as tabelas entre testes. Contextos independentes e barreiras assíncronas permitem concorrência dentro dos testes. Em falha normal, a fixture descarta o container; o resource reaper do Testcontainers cobre interrupções do processo. O padrão do módulo desativa durabilidade; a fixture reabilita `fsync`, `full_page_writes` e `synchronous_commit`, sem simular falhas de energia ou de disco.
 
-- **Ingestão:** sucesso; bytes originais exatos; um único evento; duplicidade sequencial e concorrente; mesma identidade com hash diferente; falha de XML ou Outbox com rollback integral; reingestão após exclusão.
-- **Consultas:** ID existente e inexistente; cada filtro e combinações; emitente ou destinatário; intervalo inclusivo/exclusivo; ordenação, paginação e contagem; offset preservado; ausência de carregamento desnecessário do XML.
-- **Atualização:** sucesso, versão renovada, campos imutáveis preservados, auditoria, ausência de escrita sem alteração, versão obsoleta, duas atualizações concorrentes, falha de auditoria e rollback integral.
-- **Exclusão:** sucesso, versão obsoleta, corrida com atualização, remoção do XML, preservação da auditoria, remoção atômica apenas dos eventos pendentes, preservação dos processados e reingestão.
-- **Modelagem:** aplicação da migration inicial; Unicode e NFSe máxima, collation e unicidade, UUID vazio, limites e offsets temporais, ticks submicrossegundo, valores decimais e round-trip Npgsql, incluindo todos os casos enumerados anteriormente; constraints reais.
-- **Falhas e concorrência:** reutilização segura do mesmo `DbContext` após falhas conhecidas; rollback real em falhas separadas de persistência do XML, da Outbox e da auditoria; rollback da exclusão quando falhar a remoção de eventos pendentes; concorrência com `DbContext`s independentes.
-- **Segurança:** verificar a exposição de dados sensíveis em logs e erros durante falhas reais de persistência, incluindo a configuração de EF Core e Npgsql.
+Os testes verificam catálogo e migration, índices únicos, constraints representativas, ingestão de três tipos, bytes e payload, duplicidade e conflito concorrentes, precedência do hash, consultas e projeções, atualização concorrente, auditoria, exclusão concorrente e reingestão. Falhas reais de documento, conteúdo, Outbox e auditoria verificam rollback; uma trigger temporária no banco descartável verifica rollback da exclusão. Também são exercitados reuso do contexto após falhas conhecidas, proteção contra transações preexistentes, limites decimais, Unicode, offset e ticks. Logs EF/Npgsql capturados em uma falha real não apresentaram os marcadores sintéticos testados.
+
+Esses resultados não comprovam segurança de todas as configurações de logging, falhas de commit com resultado desconhecido, recuperação após crash, desempenho ou comportamento de um publisher ou consumidor ainda inexistentes. Após uma exceção não conhecida ou falha durante commit, o contexto e o resultado da operação não devem ser presumidos seguros: descarte o contexto e reconcilie o estado persistido. Autenticação, autorização e tratamento HTTP seguem pendentes. Docker é exigido para esses testes, não para executar a aplicação final com serviços fornecidos por outros meios.
 
 ## Referências
 
