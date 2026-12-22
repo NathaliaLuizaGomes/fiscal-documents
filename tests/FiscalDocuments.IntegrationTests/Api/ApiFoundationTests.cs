@@ -76,14 +76,16 @@ public sealed class ApiFoundationTests
     }
 
     [Test]
-    public async Task Swagger_IsAvailableInDevelopmentWithoutBusinessEndpoints()
+    public async Task Swagger_IsAvailableInDevelopmentAndDocumentsIngestion()
     {
         using var response = await client.GetAsync("/swagger/v1/swagger.json");
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.That(response.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
         Assert.That(body, Does.Contain("\"title\": \"Fiscal Documents API\""));
-        Assert.That(body, Does.Not.Contain("/api/v1/fiscal-documents"));
+        Assert.That(body, Does.Contain("\"/api/v1/fiscal-documents\""));
+        Assert.That(body, Does.Contain("\"multipart/form-data\""));
+        Assert.That(body, Does.Contain("\"format\": \"binary\""));
     }
 
     [Test]

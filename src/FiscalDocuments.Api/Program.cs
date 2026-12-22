@@ -1,6 +1,7 @@
 using FiscalDocuments.Api.Errors;
 using FiscalDocuments.Api.Health;
 using FiscalDocuments.Api.Security;
+using FiscalDocuments.Api.Uploads;
 using FiscalDocuments.Application;
 using FiscalDocuments.Application.Abstractions.Security;
 using FiscalDocuments.Infrastructure;
@@ -62,6 +63,7 @@ builder.Services.AddSwaggerGen(options =>
     {
         [new OpenApiSecuritySchemeReference(ApiKeyAuthenticationDefaults.Scheme, document)] = []
     });
+    options.OperationFilter<FiscalDocumentIngestionOperationFilter>();
 });
 
 var app = builder.Build();

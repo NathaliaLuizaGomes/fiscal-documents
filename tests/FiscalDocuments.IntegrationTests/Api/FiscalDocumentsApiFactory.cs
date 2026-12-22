@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Security.Claims;
 using FiscalDocuments.Api.Security;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -13,7 +15,8 @@ internal sealed class FiscalDocumentsApiFactory(
     string connectionString,
     string? operationalKey = ApiKeyAuthenticationTests.OperationalKey,
     string? administrativeKey = ApiKeyAuthenticationTests.AdministrativeKey,
-    string environment = "Development")
+    string environment = "Development",
+    bool removeIngestPermission = false)
     : WebApplicationFactory<Program>
 {
     internal ConcurrentQueue<string> LogMessages { get; } = new();
@@ -37,7 +40,28 @@ internal sealed class FiscalDocumentsApiFactory(
             configuration.AddInMemoryCollection(settings);
         });
         builder.ConfigureTestServices(services =>
-            services.AddControllers().AddApplicationPart(typeof(AuthorizationTestController).Assembly));
+        {
+            services.AddControllers().AddApplicationPart(typeof(AuthorizationTestController).Assembly);
+            if (removeIngestPermission)
+            {
+                services.AddTransient<IClaimsTransformation, WithoutIngestPermissionClaimsTransformation>();
+            }
+        });
+    }
+
+    internal sealed class WithoutIngestPermissionClaimsTransformation : IClaimsTransformation
+    {
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+        {
+            var identities = principal.Identities.Select(identity => new ClaimsIdentity(
+                identity.Claims.Where(claim =>
+                    claim.Type != ApiKeyAuthenticationDefaults.PermissionClaim
+                    || claim.Value != ApiKeyAuthenticationDefaults.IngestPermission),
+                identity.AuthenticationType,
+                identity.NameClaimType,
+                identity.RoleClaimType));
+            return Task.FromResult(new ClaimsPrincipal(identities));
+        }
     }
 }
 

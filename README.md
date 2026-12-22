@@ -1,6 +1,6 @@
 # FiscalDocuments
 
-Projeto de desafio técnico para uma API de documentos fiscais brasileiros. A solução usa EF Core/PostgreSQL e RabbitMQ para persistência e processamento assíncrono. A API já registra Application e Infrastructure e oferece a fundação HTTP; os endpoints de documentos serão implementados nas etapas seguintes da Fase 6.
+Projeto de desafio técnico para uma API de documentos fiscais brasileiros. A solução usa EF Core/PostgreSQL e RabbitMQ para persistência e processamento assíncrono. A API oferece fundação HTTP e ingestão multipart de documentos fiscais; consulta, atualização e exclusão permanecem no roadmap.
 
 ## Sistemas operacionais e pré-requisitos
 
@@ -39,11 +39,11 @@ if (-not (Test-Path -LiteralPath .env)) {
 
 Se `.env` já existir, não o sobrescreva. Edite-o localmente e substitua os placeholders por senhas fortes, aleatórias e diferentes, por exemplo, geradas por um gerenciador de senhas. O arquivo contém credenciais locais e não deve ser versionado.
 
-## API REST — fundação HTTP e autenticação (Fases 6A e 6A.1)
+## API REST — fundação HTTP e ingestão (Fases 6A, 6A.1 e 6B)
 
 A API registra `AddApplication()` e `AddInfrastructure()` usando `ConnectionStrings__FiscalDocuments`, fornecida pelo ambiente. Ela não carrega `.env` diretamente, não aplica migrations no startup e não registra Publisher, Dispatcher ou Consumer. O PostgreSQL precisa estar acessível; `/health/ready` retorna indisponível se houver migrations pendentes ou faltar alguma tabela esperada. A prontidão não depende do RabbitMQ.
 
-Nesta etapa estão disponíveis `GET /health/live`, `GET /health/ready` e Swagger UI em `/swagger` somente no ambiente `Development`. **Nenhum endpoint de negócio fiscal está exposto ainda.** A API exige configuração válida de duas API Keys distintas antes de iniciar. A política padrão exige autenticação para novos endpoints; health checks são explicitamente anônimos. Liveness não acessa dependências e as respostas de health check não divulgam detalhes do banco.
+Estão disponíveis `GET /health/live`, `GET /health/ready` e `POST /api/v1/fiscal-documents`; Swagger UI fica em `/swagger` somente no ambiente `Development`. A API exige configuração válida de duas API Keys distintas antes de iniciar. A política padrão exige autenticação para novos endpoints; a ingestão exige explicitamente `FiscalDocuments.Ingest`; health checks são anônimos. Liveness não acessa dependências e as respostas de health check não divulgam detalhes do banco.
 
 Configure a connection string externamente com valores locais autorizados e execute:
 
@@ -95,6 +95,34 @@ Esta versão aceita uma chave por perfil; a rotação requer atualizar a configu
 Envie a credencial exclusivamente no header `X-Api-Key`. Credenciais vazias, inválidas, longas demais ou em headers repetidos são recusadas; comparações usam digests SHA-256 de tamanho fixo e `FixedTimeEquals`. Isso reduz diferenças óbvias de comparação, mas não representa garantia absoluta contra todos os ataques de timing. Respostas de autenticação inválida são 401 com `WWW-Authenticate: ApiKey`; uma identidade válida sem policy exigida recebe 403. As respostas não refletem chaves ou motivos internos.
 
 `ICurrentActor` recebe um identificador estável definido pelo servidor, como `fiscal-documents:operational`, nunca a chave ou identidade de headers do cliente. Uma chave compartilhada identifica um cliente/perfil, não uma pessoa; auditoria individual exige credenciais por operador ou mecanismo de identidade mais completo. O adaptador retorna `null` para principal anônimo.
+
+### Ingestão de documentos
+
+`POST /api/v1/fiscal-documents` recebe `multipart/form-data` com exatamente uma seção de arquivo no campo `file`. Campos ou arquivos adicionais são rejeitados. O tipo fiscal é identificado pelo XML, não pelo nome, extensão ou MIME informado na parte; o MIME da parte pode ser `application/octet-stream`. O limite do XML é 5 MiB (5.242.880 bytes) e o overhead multipart é limitado a 64 KiB, totalizando no máximo 5 MiB + 64 KiB por requisição. Boundary aceita até 70 caracteres; cada seção aceita até 16 headers e 16 KiB de headers. Os limites são aplicados também sem `Content-Length`. O endpoint usa `MultipartReader` e desativa o model binding de formulários; não usa `IFormFile`, `Request.Form` nem arquivos temporários.
+
+Perfis aceitos: NFe 4.00, CTe 4.00 e NFS-e nacional 1.01. DTD e resolução de entidades externas são proibidos; aplicam-se também os limites estruturais do processador XML. O conteúdo original é preservado em bytes. A operação não valida integralmente XSD, assinatura digital ou autenticidade fiscal; na NFS-e, `dhProc` é aproximação de `IssuedAt`.
+
+Uma nova persistência retorna `201 Created` e ID; o `Location` aponta para `/api/v1/fiscal-documents/{id}`, cuja consulta só será implementada na Fase 6C. Reenvio idêntico retorna `200 OK` com o ID original e não cria outro evento; identidade fiscal igual com bytes divergentes retorna `409 Conflict`. XML/entrada inválidos retornam `400`, credencial inválida `401`, ausência de permissão `403`, limites excedidos `413`, Content-Type HTTP incompatível `415`; falhas inesperadas retornam Problem Details sanitizado `500`. A persistência do documento e da Outbox é transacional e não depende de conexão ou confirmação imediata do RabbitMQ; resumo é assíncrono e não está disponível na resposta de ingestão.
+
+O XML é mantido em memória no buffer da requisição e entregue à Application como memória somente leitura. A Application e o processador fazem cópias/allocações próprias; o consumo total por requisição pode exceder 5 MiB e não é limitado apenas pelo limite do arquivo. O cancelamento é propagado até o caso de uso, mas uma desconexão após commit pode deixar o documento persistido; o reenvio idempotente recupera seu ID. A Location não resolve até a entrega da consulta individual.
+
+Exemplo Bash/macOS/Linux (substitua placeholders localmente):
+
+```bash
+curl --fail-with-body -X POST 'http://localhost:5112/api/v1/fiscal-documents' \
+  -H 'X-Api-Key: <api-key>' \
+  -F 'file=@<arquivo.xml>;type=application/xml'
+```
+
+PowerShell:
+
+```powershell
+curl.exe --fail-with-body -X POST 'http://localhost:5112/api/v1/fiscal-documents' `
+  -H 'X-Api-Key: <api-key>' `
+  -F 'file=@<arquivo.xml>;type=application/xml'
+```
+
+O Swagger descreve multipart, campo binário obrigatório, limite, autenticação, respostas e perfis suportados. Erros rejeitados diretamente pelo servidor HTTP antes do pipeline MVC podem não usar exatamente a mesma representação Problem Details do endpoint; a cobertura com `WebApplicationFactory` não comprova todos os comportamentos de transporte de Kestrel.
 
 No Swagger de Development, use **Authorize** e informe a chave temporariamente. A autorização não é persistida pelo Swagger UI, mas permanece acessível ao contexto JavaScript da página enquanto estiver em uso. Não use Swagger em conexão HTTP não confiável. Ambientes reais exigem HTTPS, rotação e gestão segura de segredos, controles de rede e monitoramento. Um repositório público não significa que a aplicação esteja publicamente acessível: esta implementação não fornece identidade individual, não torna a API pronta para exposição irrestrita à internet e não representa declaração de conformidade integral com a LGPD.
 
@@ -222,7 +250,7 @@ dotnet run --no-launch-profile --project src/FiscalDocuments.Api/FiscalDocuments
 dotnet run --no-launch-profile --project src/FiscalDocuments.Worker/FiscalDocuments.Worker.csproj
 ```
 
-A porta `5112` é somente o padrão de desenvolvimento da API e pode ser alterada no argumento `--urls`. A API usa PostgreSQL para atender à fundação HTTP e não se conecta ao RabbitMQ; ainda não expõe operações sobre documentos fiscais. O Worker inicia sem conexões enquanto Dispatcher e Consumer permanecerem desabilitados; cada serviço requer as configurações descritas acima e uma migration aplicada previamente por processo controlado.
+A porta `5112` é somente o padrão de desenvolvimento da API e pode ser alterada no argumento `--urls`. A API usa PostgreSQL e não se conecta ao RabbitMQ; a ingestão registra documento, bytes originais e evento Outbox sem publicação síncrona. O Worker inicia sem conexões enquanto Dispatcher e Consumer permanecerem desabilitados; cada serviço requer as configurações descritas acima e uma migration aplicada previamente por processo controlado.
 
 Para interromper os containers sem apagar os dados (Bash ou PowerShell), execute:
 
@@ -236,7 +264,7 @@ Também é possível executar `docker compose down`: isso remove containers e a 
 
 A Fase 5D validou o pipeline assíncrono integrado. A Fase 5D.1 comprovou a reconexão RabbitMQ e a recuperação após indisponibilidade de conectividade PostgreSQL mantendo cada Worker ativo e o endpoint estável, sem alterações de produção, schema, contratos, dependências ou topologia. O teste de PostgreSQL por trigger continua sendo evidência separada de rollback transacional injetado. Esses testes não simulam crash físico, falha de disco ou perda permanente do broker. O descarte do publisher continua sem garantia de término dentro do `ShutdownTimeout`; a limpeza não é abandonada para simular cumprimento do prazo. Com prefetch 1, uma falha persistente ao confirmar a quarentena ainda pode bloquear uma instância do Consumer.
 
-A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks PostgreSQL, Swagger inicial e testes `WebApplicationFactory`. A Fase 6A.1 adicionou API Key, policies Read/Ingest/Write, fallback autenticado, health checks anônimos e integração Swagger; **a API ainda não expõe endpoints de negócio**. Permanecem no roadmap: 6B ingestão/upload; 6C consultas; 6D atualização e exclusão; 6E documentação completa dos endpoints; 6F consolidação HTTP; avaliar a Demo UI; adicionar serviço dedicado de migrations ao Docker Compose; integrar API e Worker ao sucesso das migrations e aos health checks de infraestrutura; concluir Quick Start com `docker compose up --build`; validar o script PowerShell e um clone limpo; e concluir a revisão da entrega. A atualização administrativa deverá manter os campos mutáveis/imutáveis, motivo obrigatório, ETag/If-Match e política `FiscalDocuments.Write`, conforme documentado neste repositório.
+A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks PostgreSQL, Swagger inicial e testes `WebApplicationFactory`. A Fase 6A.1 adicionou API Key, policies Read/Ingest/Write, fallback autenticado, health checks anônimos e integração Swagger. A Fase 6B implementou `POST /api/v1/fiscal-documents` com leitura multipart limitada, autorização explícita e persistência idempotente via Application. Permanecem no roadmap: 6C consultas; 6D atualização e exclusão; 6E documentação completa dos endpoints; 6F consolidação HTTP; avaliar a Demo UI; adicionar serviço dedicado de migrations ao Docker Compose; integrar API e Worker ao sucesso das migrations e aos health checks de infraestrutura; concluir Quick Start com `docker compose up --build`; validar o script PowerShell e um clone limpo; e concluir a revisão da entrega. A atualização administrativa deverá manter os campos mutáveis/imutáveis, motivo obrigatório, ETag/If-Match e política `FiscalDocuments.Write`, conforme documentado neste repositório.
 
 ### Roadmap de testes de carga
 
@@ -244,7 +272,7 @@ Os testes de arquitetura NUnit já estão implementados. Após disponibilizar a 
 
 ## Processamento XML
 
-O processador da Infrastructure está integrado ao caso de uso de ingestão e disponível em `AddInfrastructure`. A API registra a Infrastructure, mas ainda não expõe ingestão; o Worker também a registra quando Dispatcher ou Consumer está habilitado. O Consumer usa o processador para gerar o resumo do XML original; o Worker não recebe uploads nem executa o caso de uso HTTP de ingestão. Os perfis implementados são subconjuntos para extração:
+O processador da Infrastructure está integrado ao caso de uso de ingestão e disponível em `AddInfrastructure`. A API usa esse caso de uso por `ISender`; o Worker também registra a Infrastructure quando Dispatcher ou Consumer está habilitado. O Consumer usa o processador para gerar o resumo do XML original; o Worker não recebe uploads nem executa o caso de uso HTTP de ingestão. Os perfis implementados são subconjuntos para extração:
 
 | Tipo | Perfis e namespace |
 |---|---|
@@ -260,7 +288,7 @@ A leitura proíbe DTD e resolução externa, limita caracteres, profundidade e q
 
 Na NFS-e nacional 1.01, `IssuedAt` utiliza `infNFSe/dhProc` como aproximação aprovada: o XSD o descreve como instante de validação da DPS e geração da NFS-e, não como um campo denominado data de emissão. `infDPS/dhEmi` é a emissão da declaração, não da nota. Os filtros por emissão usam `dhProc` nesse perfil.
 
-Os perfis suportados, erros e essa aproximação temporal deverão ser documentados no Swagger na etapa da API de ingestão (6E). O processamento não depende de comunicação com a SEFAZ.
+Os perfis suportados, erros e essa aproximação temporal estão descritos no Swagger da ingestão e no [ADR 0008](docs/adr/0008-http-api-contracts-and-error-handling.md). O processamento não depende de comunicação com a SEFAZ.
 
 ## Segurança e produção
 

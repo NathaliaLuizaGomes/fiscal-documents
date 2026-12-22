@@ -1,13 +1,13 @@
 # ADR 0008: Fundação HTTP, contratos REST e tratamento de erros
 
-- **Status:** Aceito e implementado parcialmente nas Fases 6A e 6A.1; endpoints de negócio permanecem pendentes.
+- **Status:** Aceito; fundação HTTP implementada nas Fases 6A/6A.1 e endpoint de ingestão implementado na Fase 6B. Consulta, atualização e exclusão permanecem pendentes.
 - **Data:** 2026-12-22
 
 ## Contexto
 
-O enunciado exige uma API REST para ingestão, consulta, atualização e exclusão de documentos fiscais. A API ainda não possuía composição HTTP, controllers, documentação interativa, health checks ou tradução padronizada de erros. A Application, a Infrastructure e o Worker já implementam os casos de uso, PostgreSQL, Outbox e mensageria.
+O enunciado exige uma API REST para ingestão, consulta, atualização e exclusão de documentos fiscais. A API não possuía composição HTTP, controllers, documentação interativa, health checks ou tradução padronizada de erros. A Application, a Infrastructure e o Worker já implementam os casos de uso, PostgreSQL, Outbox e mensageria.
 
-Esta decisão aprova a fundação HTTP e a autenticação antes dos endpoints de negócio. Nenhuma rota fiscal é exposta neste estágio.
+Esta decisão aprova a fundação HTTP e a autenticação antes dos endpoints de negócio. A ingestão foi implementada na Fase 6B; as demais rotas fiscais continuam planejadas.
 
 ## Decisões
 
@@ -47,6 +47,19 @@ O método de atualização será PUT porque o Command existente recebe o conjunt
 
 Não haverá endpoint para download do XML original ou consulta do resumo nesta fase. O resumo é processado assincronamente a partir do XML original; a API não declarará sua disponibilidade imediata nem exporá estados de processamento sem contrato correspondente.
 
+### Ingestão HTTP — Fase 6B
+
+- `POST /api/v1/fiscal-documents` recebe `multipart/form-data` e exige exatamente uma seção de arquivo chamada `file`. Campos, seções ou arquivos adicionais são rejeitados. A policy `FiscalDocuments.Ingest` é aplicada explicitamente, sem depender apenas da fallback policy.
+- O controller usa `ISender` para encaminhar `IngestFiscalDocumentCommand`; não acessa `DbContext`, publica no RabbitMQ nem executa regras fiscais. A Application existente mantém parsing, SHA-256, idempotência e gravação transacional de documento, bytes originais e Outbox. A API não registra publisher, Dispatcher ou Consumer.
+- `MultipartReader` lê o body em streaming. Um filtro de recurso remove `FormValueProviderFactory`, `FormFileValueProviderFactory` e `JQueryFormValueProviderFactory`, evitando o consumo antecipado/buffering do model binding. Não se usa `IFormFile`, `Request.Form`, nome de arquivo em caminhos ou MIME da parte para determinar o tipo fiscal.
+- O conteúdo XML é limitado a 5 MiB (5.242.880 bytes), e o overhead multipart a 64 KiB; o limite total é 5 MiB + 64 KiB. Comprimento informado é pré-validado, mas leitura limitada e sondagem de um byte adicional também protegem requests sem `Content-Length`. Boundary fica limitado a 70 caracteres, seção a 16 headers e 16 KiB de headers. A leitura do request é limitada no servidor quando a feature permite e novamente por stream na aplicação.
+- O controller mantém um buffer integral em memória para encaminhar os bytes originais. A `ReadOnlyMemory<byte>` evita uma cópia adicional no controller; Application e processador realizam cópias/allocações conforme os contratos existentes. Portanto, o limite do arquivo não limita o consumo total de memória da requisição a 5 MiB. Não há buffering temporário em disco implementado pelo endpoint.
+- O tipo é identificado pelo processador existente, que aceita NFe 4.00, CTe 4.00 e NFS-e nacional 1.01 e preserva as proteções XML do ADR 0004. Não há validação integral de XSD, assinatura digital ou autenticidade fiscal; na NFS-e, `dhProc` é aproximação de `IssuedAt`.
+- Documento novo retorna `201 Created` e ID; o `Location` aponta para `/api/v1/fiscal-documents/{id}`, rota de consulta individual aprovada, mas ainda não implementada até a Fase 6C. Reenvio idêntico retorna `200 OK` com o ID original. Identidade fiscal existente com conteúdo divergente retorna `409`; entrada/multipart/XML inválido ou tipo não suportado retorna `400`; Content-Type HTTP incompatível retorna `415`; tamanho acima dos limites retorna `413`. A parte pode usar MIME genérico como `application/octet-stream`.
+- Erros inesperados continuam tratados pelo `ApiExceptionHandler` sanitizado. Indisponibilidade de PostgreSQL não é mapeada automaticamente a `503`. Requisições canceladas não são transformadas em erro de validação; cancelamento após commit ou falha ao entregar a resposta não desfaz persistência já confirmada. O cliente pode reenviar o XML idêntico para obter o ID.
+- Swagger registra request body multipart explícito com `file` binário obrigatório, limite, autenticação, perfis, idempotência, processamento assíncrono e respostas. Swagger UI permanece somente em `Development`.
+- Testes HTTP com `WebApplicationFactory` e PostgreSQL descartável exercitam autorização, os três perfis sintéticos, bytes/hash/Outbox, limites, idempotência concorrente, conflito, ausência de RabbitMQ e sanitização. Esses testes não comprovam todos os limites de transporte, desconexão física ou comportamento do Kestrel; tais evidências dependem de host HTTP real.
+
 ### Erros e validação
 
 As respostas seguem RFC 9457 Problem Details. `AddProblemDetails`, `UseExceptionHandler` e `UseStatusCodePages` cobrem falhas inesperadas e respostas HTTP sem corpo. Um `IExceptionHandler` retorna 500 genérico, registra somente um evento seguro e `TraceId`, sem serializar ou registrar o objeto de exceção. Cancelamentos de requisição não são transformados em erro de negócio.
@@ -65,13 +78,13 @@ SQL, XML, stack traces, connection strings, credenciais, identificadores fiscais
 
 ### Swagger/OpenAPI
 
-Swagger UI é disponibilizado somente em `Development`, usando `Swashbuckle.AspNetCore` 11.0.1. O grafo restaurado inclui `Swashbuckle.AspNetCore.Swagger`, `SwaggerGen` e `SwaggerUI` 11.0.1, `Microsoft.OpenApi` 3.11.0 e `Microsoft.Extensions.ApiDescription.Server` 10.0.0; a API compila com o namespace OpenAPI correspondente. `Microsoft.AspNetCore.Mvc.Testing` 10.0.16 é dependência exclusiva de IntegrationTests para `WebApplicationFactory` e traz `Microsoft.AspNetCore.TestHost`, `Microsoft.Extensions.DependencyModel` e `Microsoft.Extensions.Hosting` 10.0.16. Os pacotes diretos e `Microsoft.OpenApi` declaram MIT nos manifests NuGet. As versões são gerenciadas por Central Package Management e a auditoria NuGet atual não encontrou vulnerabilidades conhecidas. A documentação detalhada dos endpoints será feita nas fases 6B–6E.
+Swagger UI é disponibilizado somente em `Development`, usando `Swashbuckle.AspNetCore` 11.0.1. O grafo restaurado inclui `Swashbuckle.AspNetCore.Swagger`, `SwaggerGen` e `SwaggerUI` 11.0.1, `Microsoft.OpenApi` 3.11.0 e `Microsoft.Extensions.ApiDescription.Server` 10.0.0; a API compila com o namespace OpenAPI correspondente. `Microsoft.AspNetCore.Mvc.Testing` 10.0.16 é dependência exclusiva de IntegrationTests para `WebApplicationFactory` e traz `Microsoft.AspNetCore.TestHost`, `Microsoft.Extensions.DependencyModel` e `Microsoft.Extensions.Hosting` 10.0.16. Os pacotes diretos e `Microsoft.OpenApi` declaram MIT nos manifests NuGet. As versões são gerenciadas por Central Package Management e a auditoria NuGet atual não encontrou vulnerabilidades conhecidas. O filtro da operação de ingestão descreve explicitamente multipart, arquivo binário, limites, respostas e processamento assíncrono; os demais endpoints serão documentados nas fases 6C–6E.
 
 O documento OpenAPI declara API Key no header `X-Api-Key` e um security requirement para operações protegidas. O botão Authorize permite uso temporário no Swagger UI; `PersistAuthorization` permanece desativado. A credencial continua acessível ao contexto da página enquanto usada. Os health checks são explicitamente anônimos e não têm autenticação no endpoint; nesta fundação eles não aparecem como operações de negócio no documento OpenAPI.
 
 ### Testes e limites de segurança
 
-NUnit e `WebApplicationFactory` exercitam configuração válida e inválida, chaves distintas, 401/403, policies, fallback, claims, `ICurrentActor`, headers de identidade forjados, cancelamento, logs, Swagger e health checks. Os endpoints de autorização usados para teste são definidos somente no assembly de IntegrationTests. Testes PostgreSQL usam somente containers descartáveis para verificar schema migrado e banco conectado sem schema; nenhum banco de desenvolvimento recebe migrations. Testes de arquitetura garantem que a API não referencia Worker nem RabbitMQ.Client.
+NUnit e `WebApplicationFactory` exercitam configuração válida e inválida, chaves distintas, 401/403, policies, fallback, claims, `ICurrentActor`, headers de identidade forjados, cancelamento, logs, Swagger e health checks. Os testes de ingestão também verificam upload multipart, perfis fiscais sintéticos, limites de arquivo/body, preservação, Outbox, concorrência idempotente, ausência de dependência do RabbitMQ e erros sanitizados. Os endpoints de autorização usados para teste são definidos somente no assembly de IntegrationTests. Testes PostgreSQL usam somente containers descartáveis para verificar persistência; nenhum banco de desenvolvimento recebe migrations. Testes de arquitetura garantem que a API não referencia Worker nem RabbitMQ.Client.
 
 A API autentica clientes por credenciais compartilhadas e aplica autorização, mas ainda não expõe endpoints de negócio. O filtro `Microsoft.AspNetCore.Hosting.Diagnostics` é configurado a partir de Warning para evitar que logs informativos padrão registrem caminhos com query strings; headers não são registrados pelo handler e o middleware de HTTP logging não é habilitado. O `ApiExceptionHandler` não serializa exceções. Mudanças futuras em provedores ou níveis de log precisam preservar essa revisão e os testes de ausência de credenciais em logs. Requisições nunca devem transportar chaves em URLs.
 
@@ -79,7 +92,7 @@ Swagger ou documentação de uso interno não substituem autorização. Ambiente
 
 ## Consequências
 
-A fundação centraliza composição, erros e saúde sem mover regras da Application ou acoplar o host HTTP ao broker. O readiness evita declarar uma API utilizável quando o banco está conectado, mas as migrations/tabelas necessárias não estão disponíveis. As rotas aprovadas e o modelo de erros orientam as próximas fases sem expor endpoints incompletos.
+A fundação centraliza composição, erros e saúde sem mover regras da Application ou acoplar o host HTTP ao broker. A ingestão mantém o multipart limitado e a Outbox transacional sem publicar na requisição. O readiness evita declarar uma API utilizável quando o banco está conectado, mas as migrations/tabelas necessárias não estão disponíveis. As rotas aprovadas e o modelo de erros orientam as próximas fases sem expor endpoints incompletos.
 
 O processo da API requer conexão PostgreSQL e duas chaves distintas desde a inicialização. O Swagger inicial documenta o mecanismo de autenticação, mas não endpoints fiscais ainda inexistentes. A ausência de TLS configurado, identidade individual e endpoints de negócio limita a API a desenvolvimento controlado.
 
