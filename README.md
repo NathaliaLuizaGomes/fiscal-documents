@@ -60,18 +60,19 @@ dotnet build FiscalDocuments.slnx --configuration Release
 dotnet test FiscalDocuments.slnx --configuration Release
 ```
 
-### Testes com PostgreSQL
+### Testes com PostgreSQL e RabbitMQ
 
 Os testes NUnit da categoria `PostgreSql` usam Testcontainers 4.17.0 e `postgres:17.12-bookworm`, com Docker ativo e acesso à imagem. Cada execução do projeto de testes cria um container descartável, com senha sintética aleatória e porta dinâmica vinculada a loopback. A migration existente é aplicada automaticamente **somente nesse banco descartável**; nenhum banco de desenvolvimento é usado. O container é descartado ao final, inclusive após falhas normais dos testes.
 
 A fixture compartilha o container na execução e limpa as tabelas entre testes; sua execução é não paralela, mas os testes de concorrência usam `DbContext`s independentes e sincronização explícita. O módulo padrão desativa garantias de durabilidade para velocidade; esta fixture reabilita `fsync`, `full_page_writes` e `synchronous_commit`. Não são simulados quedas do servidor ou falhas de disco. A vinculação loopback pressupõe acesso ao daemon Docker local.
 
 ```text
-dotnet test FiscalDocuments.slnx --configuration Release --filter "Category!=PostgreSql"
+dotnet test FiscalDocuments.slnx --configuration Release --filter "Category!=PostgreSql&Category!=RabbitMq"
 dotnet test tests/FiscalDocuments.IntegrationTests --configuration Release --filter "Category=PostgreSql"
+dotnet test tests/FiscalDocuments.IntegrationTests --configuration Release --filter "Category=RabbitMq"
 ```
 
-O primeiro comando executa os testes sem Docker; o segundo executa somente a categoria PostgreSQL. A suíte completa inclui a categoria PostgreSQL e falha caso o Docker necessário não esteja disponível; esses testes não são ignorados automaticamente.
+O primeiro comando executa os testes sem Docker; os demais executam os respectivos testes de infraestrutura real. Os testes RabbitMQ usam Testcontainers 4.17.0, `rabbitmq:4.4.2-management-alpine`, credenciais sintéticas e porta dinâmica em loopback. A suíte completa inclui as duas categorias e falha caso o Docker necessário não esteja disponível; esses testes não são ignorados automaticamente.
 
 ### Modelo e migrations
 
@@ -86,7 +87,15 @@ Uma conexão autorizada poderá ser fornecida externamente por `ConnectionString
 
 O modelo, as restrições, os trade-offs de precisão, os controles de segurança e os cenários validados com PostgreSQL real estão no [ADR 0003](docs/adr/0003-postgresql-persistence-and-ef-core-modeling.md). Os testes de metadados e mapeamentos sem banco continuam distintos dos testes PostgreSQL.
 
-Os três stores da Application estão implementados e registráveis por `AddInfrastructure`, mas ainda não estão configurados na API ou no Worker. Testes PostgreSQL exercitam consultas, concorrência, rollback, integridade e idempotência nos cenários descritos no ADR 0003; não demonstram comportamento sob todas as falhas ou cargas. A Outbox não possui publisher.
+Os três stores da Application estão implementados e registráveis por `AddInfrastructure`, mas ainda não estão configurados na API ou no Worker. Testes PostgreSQL exercitam consultas, concorrência, rollback, integridade e idempotência nos cenários descritos no ADR 0003; não demonstram comportamento sob todas as falhas ou cargas.
+
+### Publicação RabbitMQ
+
+O publisher é registrado explicitamente por `AddRabbitMqPublishing`, com `RabbitMqOptions` contendo host, porta, virtual host, usuário, senha, exchange, fila, routing key e timeout. As credenciais devem ser fornecidas externamente; o registro não abre conexão. A topologia padrão usa exchange direta durável `fiscal.documents`, fila durável `fiscal.documents.ingested` e routing key `fiscal_document_ingested`.
+
+A publicação exige confirmação do broker e roteamento, mas isso não comprova processamento por consumidor. Timeout ou perda de conexão após o início do envio podem deixar o resultado indeterminado; republicações podem duplicar mensagens. O publisher **não lê nem atualiza a Outbox**: não existe Dispatcher nem Consumer de produção nesta fase, e API e Worker não o inicializam. O transporte implementado usa TCP sem TLS e é apropriado somente ao ambiente local controlado; produção exige suporte a TLS e gestão de segredos. Detalhes e limitações estão no [ADR 0005](docs/adr/0005-rabbitmq-reliable-event-publishing.md).
+
+NACK e perda ou timeout após início do envio são cobertos por simulações, não por testes dessas falhas com broker real. Uma falha ao liberar recursos é registrada e impede outra publicação até a limpeza ser concluída.
 
 A Application exige um ator válido para excluir documentos. Autenticação e autorização concretas ainda deverão ser implementadas na API. As auditorias de atualizações anteriores são preservadas, mas não existe auditoria durável específica de exclusão: sua ausência é uma decisão de escopo, pois o enunciado não a exige. Essa auditoria poderá ser considerada como melhoria futura.
 

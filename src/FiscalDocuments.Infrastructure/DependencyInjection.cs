@@ -1,5 +1,6 @@
 using FiscalDocuments.Application.Abstractions.Persistence;
 using FiscalDocuments.Application.Abstractions.Xml;
+using FiscalDocuments.Infrastructure.Messaging;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Persistence.Stores;
 using FiscalDocuments.Infrastructure.Xml;
@@ -13,6 +14,17 @@ namespace FiscalDocuments.Infrastructure;
 
 public static class DependencyInjection
 {
+    public static IServiceCollection AddRabbitMqPublishing(this IServiceCollection services, RabbitMqOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(options);
+        var settings = options.ValidatedCopy();
+        services.AddLogging();
+        services.TryAddSingleton(settings);
+        services.TryAddSingleton<RabbitMqEventPublisher>();
+        return services;
+    }
+
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, string connectionString)
     {
         ArgumentNullException.ThrowIfNull(services);

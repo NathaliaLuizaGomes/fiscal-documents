@@ -24,7 +24,8 @@ public sealed class ApplicationBoundaryTests
         Assert.That(dependencies.Select(dependency => dependency.Name),
             Does.Not.Contain("FiscalDocuments.Infrastructure")
                 .And.Not.Contain("FiscalDocuments.Api")
-                .And.Not.Contain("FiscalDocuments.Worker"));
+                .And.Not.Contain("FiscalDocuments.Worker")
+                .And.Not.Contain("RabbitMQ.Client"));
     }
 
     [Test]

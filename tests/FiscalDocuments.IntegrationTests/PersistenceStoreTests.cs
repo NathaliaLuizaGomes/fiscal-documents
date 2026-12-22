@@ -6,6 +6,7 @@ using FiscalDocuments.Domain.Entities;
 using FiscalDocuments.Domain.Enums;
 using FiscalDocuments.Domain.ValueObjects;
 using FiscalDocuments.Infrastructure;
+using FiscalDocuments.Infrastructure.Messaging;
 using FiscalDocuments.Infrastructure.Persistence;
 using FiscalDocuments.Infrastructure.Persistence.Mapping;
 using FiscalDocuments.Infrastructure.Persistence.Models;
@@ -91,6 +92,27 @@ public sealed class PersistenceStoreTests
         Assert.Throws<ArgumentException>(() => OutboxMessageMapper.ToRecord(document, valid with { DocumentId = Guid.NewGuid() }));
         Assert.Throws<ArgumentException>(() => OutboxMessageMapper.ToRecord(document, valid with { EventVersion = 0 }));
         Assert.That(OutboxMessageMapper.ToRecord(document, valid with { EventVersion = 2 }).EventVersion, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void OutboxMapping_LegacyPayloadCanBeReadAndReserializedWithoutChangingContract()
+    {
+        const string legacy = """
+            {"eventId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","documentId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","documentType":2,"occurredAt":"2025-01-02T10:30:00.1234567+00:00","eventVersion":1}
+            """;
+        var ingestionEvent = JsonSerializer.Deserialize<FiscalDocumentIngested>(
+            legacy, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.That(ingestionEvent, Is.Not.Null);
+        Assert.That(ingestionEvent!.EventId, Is.EqualTo(Guid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")));
+        Assert.That(ingestionEvent.DocumentId, Is.EqualTo(Guid.Parse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")));
+        Assert.That(ingestionEvent.DocumentType, Is.EqualTo(FiscalDocumentType.CTe));
+        Assert.That(ingestionEvent.OccurredAt.EqualsExact(
+            new DateTimeOffset(2025, 1, 2, 10, 30, 0, TimeSpan.Zero).AddTicks(1_234_567)), Is.True);
+        Assert.That(ingestionEvent.EventVersion, Is.EqualTo(1));
+        using var expected = JsonDocument.Parse(legacy);
+        using var actual = JsonDocument.Parse(FiscalDocumentIngestedJson.Serialize(ingestionEvent));
+        Assert.That(JsonElement.DeepEquals(expected.RootElement, actual.RootElement), Is.True);
     }
 
     [TestCase(PostgresErrorCodes.UniqueViolation, "ux_fiscal_documents_type_identity", true)]

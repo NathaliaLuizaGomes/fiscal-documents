@@ -1,13 +1,13 @@
-using System.Text.Json;
 using FiscalDocuments.Application.Documents.Ingest;
 using FiscalDocuments.Domain.Entities;
+using FiscalDocuments.Infrastructure.Messaging;
 using FiscalDocuments.Infrastructure.Persistence.Models;
 
 namespace FiscalDocuments.Infrastructure.Persistence.Mapping;
 
 internal static class OutboxMessageMapper
 {
-    public const string IngestedEventType = "fiscal_document_ingested";
+    public const string IngestedEventType = FiscalDocumentIngestedJson.EventType;
     public static OutboxMessageRecord ToRecord(FiscalDocument document, FiscalDocumentIngested ingestionEvent)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -22,14 +22,7 @@ internal static class OutboxMessageMapper
             throw new ArgumentException("The ingestion event does not match the document.", nameof(ingestionEvent));
         }
 
-        var payload = JsonSerializer.Serialize(new
-        {
-            eventId = ingestionEvent.EventId,
-            documentId = ingestionEvent.DocumentId,
-            documentType = (int)ingestionEvent.DocumentType,
-            occurredAt = ingestionEvent.OccurredAt,
-            eventVersion = ingestionEvent.EventVersion
-        });
+        var payload = FiscalDocumentIngestedJson.Serialize(ingestionEvent);
 
         return new OutboxMessageRecord
         {
