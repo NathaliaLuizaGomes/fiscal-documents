@@ -1,6 +1,6 @@
 # ADR 0006: Despacho da Transactional Outbox
 
-- **Status:** Aceito e implementado para o despacho opt-in; Consumer e Inbox permanecem futuros.
+- **Status:** Aceito e implementado para o despacho opt-in; integração end-to-end validada em testes com infraestrutura descartável.
 - **Data:** 2026-12-22
 
 ## Contexto
@@ -81,11 +81,12 @@ Logs estruturados incluem IDs de evento/documento, instância, token de reserva,
 
 ## Consequências e limites
 
-- A semântica é **at-least-once**; duplicatas são possíveis e o futuro Consumer precisa de Inbox/idempotência persistente.
+- A semântica é **at-least-once**; duplicatas são possíveis e são tratadas pela Inbox transacional descrita no ADR 0007.
 - `SKIP LOCKED`, backoff e retries impedem bloqueios entre instâncias, mas não oferecem ordenação global estrita.
 - Falhas transitórias são retentadas indefinidamente; serviço indisponível por longos períodos pode manter backlog. Não há DLQ, fila de retry, endpoint operacional ou métrica externa.
 - Eventos inválidos permanecem preservados e isolados, mas recuperação exige procedimento controlado futuro.
 - A limpeza do cliente RabbitMQ pode exceder timeout configurado. Fencing preserva o estado, mas publicação simultânea duplicada ainda pode ocorrer nesse cenário.
-- Os testes combinados verificam a integração com PostgreSQL e RabbitMQ descartáveis, inclusive uma falha de persistência da confirmação injetada por trigger. O teste de ausência de lock durante espera usa publisher bloqueado por barreira e depois publica no broker real; não mede latência sob carga.
+- Testes end-to-end com PostgreSQL e RabbitMQ descartáveis percorrem ingestão, Outbox, Dispatcher, publicação, Consumer, Inbox e resumo para NFe, CTe e NFS-e sintéticas. Também cobrem duplicidade e concorrência, republicação idempotente, conflito de fingerprint/quarentena, evento tardio após exclusão, restart de Workers e dois consumidores. Para reconexão RabbitMQ, o teste para e reinicia a aplicação RabbitMQ com `rabbitmqctl stop_app/start_app` dentro do container descartável; porta, configuração e `IHost` permanecem iguais. O teste verifica falha de publicação, sessão Consumer reconectada, subscription única e processamento após a recuperação. Para PostgreSQL, a pausa/restauração do container descartável mantém o endpoint e o mesmo Consumer host; a mensagem permanece não confirmada até o servidor voltar. Um teste separado injeta falha transacional com trigger; isso não equivale a queda física do servidor.
+- O teste de ausência de lock durante espera usa publisher bloqueado por barreira e depois publica no broker real; não mede latência sob carga.
 - A migration é aplicada automaticamente somente pelos testes em container descartável. Ambientes externos exigem revisão e aplicação controlada; o Worker não aplica migrations.
-- Esta fase não implementa Consumer, Inbox, processamento fiscal assíncrono, autenticação, TLS, publicação exactly-once ou garantia de entrega para eventos permanentemente inválidos.
+- A integração validada não oferece exactly-once, ordenação global estrita, autenticação, TLS ou garantia de entrega diante de falhas permanentes. A recuperação de eventos terminais continua exigindo procedimento futuro e controlado.
