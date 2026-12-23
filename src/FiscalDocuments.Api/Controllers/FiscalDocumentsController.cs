@@ -5,9 +5,11 @@ using FiscalDocuments.Api.Security;
 using FiscalDocuments.Api.Uploads;
 using FiscalDocuments.Application.Common.Errors;
 using FiscalDocuments.Application.Documents;
+using FiscalDocuments.Application.Documents.Delete;
 using FiscalDocuments.Application.Documents.GetById;
 using FiscalDocuments.Application.Documents.Ingest;
 using FiscalDocuments.Application.Documents.List;
+using FiscalDocuments.Application.Documents.Update;
 using FiscalDocuments.Domain.Enums;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -23,8 +25,10 @@ namespace FiscalDocuments.Api.Controllers;
 public sealed class FiscalDocumentsController(ISender sender, LinkGenerator linkGenerator) : ControllerBase
 {
     private const string MultipartFormData = "multipart/form-data";
+    private const string ApplicationJson = "application/json";
     private const string FileFieldName = "file";
     private const string DetailsRouteName = "GetFiscalDocumentById";
+    private const int MaximumIfMatchLength = 128;
     private const string Iso8601OffsetPattern =
         @"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,7})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})\z";
     private static readonly Regex Iso8601OffsetRegex =
@@ -258,6 +262,120 @@ public sealed class FiscalDocumentsController(ISender sender, LinkGenerator link
         return Ok(MapDetails(details));
     }
 
+    [HttpPut("{id}", Name = "UpdateFiscalDocument")]
+    [Authorize(Policy = ApiKeyAuthenticationDefaults.WritePermission)]
+    [Consumes(ApplicationJson)]
+    [ProducesResponseType(typeof(FiscalDocumentDetailsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status412PreconditionFailed)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status415UnsupportedMediaType)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status428PreconditionRequired)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> Update(
+        string id,
+        [FromBody] FiscalDocumentUpdateRequest request,
+        CancellationToken cancellationToken)
+    {
+        SetNoStore();
+        if (!Guid.TryParseExact(id, "D", out var documentId) || documentId == Guid.Empty)
+        {
+            return ApplicationProblem(ApplicationError.InvalidInput);
+        }
+
+        var precondition = ParseIfMatch(Request.Headers);
+        if (precondition.Status == IfMatchStatus.Missing)
+        {
+            return HttpProblem(StatusCodes.Status428PreconditionRequired);
+        }
+
+        if (precondition.Status == IfMatchStatus.Invalid)
+        {
+            return HttpProblem(StatusCodes.Status400BadRequest);
+        }
+
+        if (precondition.Status == IfMatchStatus.Weak)
+        {
+            return ApplicationProblem(ApplicationError.ConcurrencyConflict);
+        }
+
+        if (!TryParseIssuedAt(request.IssuedAt, out var issuedAt) || issuedAt is null)
+        {
+            return ApplicationProblem(ApplicationError.InvalidInput);
+        }
+
+        var result = await sender.Send(
+            new UpdateFiscalDocumentCommand(
+                documentId,
+                precondition.Version,
+                request.IssuerTaxId,
+                issuedAt.Value,
+                request.RecipientTaxId,
+                request.StateCode,
+                request.TotalAmount,
+                request.Description,
+                request.Reason),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return ApplicationProblem(result.Error
+                ?? throw new InvalidOperationException("The update result has no error code."));
+        }
+
+        var details = result.Value.Document;
+        Response.Headers[HeaderNames.ETag] = CreateEntityTag(details.Version);
+        return Ok(MapDetails(details));
+    }
+
+    [HttpDelete("{id}", Name = "DeleteFiscalDocument")]
+    [Authorize(Policy = ApiKeyAuthenticationDefaults.WritePermission)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status412PreconditionFailed)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status428PreconditionRequired)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
+    {
+        SetNoStore();
+        if (!Guid.TryParseExact(id, "D", out var documentId) || documentId == Guid.Empty)
+        {
+            return ApplicationProblem(ApplicationError.InvalidInput);
+        }
+
+        var precondition = ParseIfMatch(Request.Headers);
+        if (precondition.Status == IfMatchStatus.Missing)
+        {
+            return HttpProblem(StatusCodes.Status428PreconditionRequired);
+        }
+
+        if (precondition.Status == IfMatchStatus.Invalid)
+        {
+            return HttpProblem(StatusCodes.Status400BadRequest);
+        }
+
+        if (precondition.Status == IfMatchStatus.Weak)
+        {
+            return ApplicationProblem(ApplicationError.ConcurrencyConflict);
+        }
+
+        var result = await sender.Send(
+            new DeleteFiscalDocumentCommand(documentId, precondition.Version),
+            cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return ApplicationProblem(result.Error
+                ?? throw new InvalidOperationException("The deletion result has no error code."));
+        }
+
+        return NoContent();
+    }
+
     private void ConfigureRequestBodyLimit()
     {
         var bodySizeFeature = HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
@@ -405,6 +523,52 @@ public sealed class FiscalDocumentsController(ISender sender, LinkGenerator link
         return $"\"{version}\"";
     }
 
+    private static IfMatchPrecondition ParseIfMatch(IHeaderDictionary headers)
+    {
+        if (!headers.TryGetValue(HeaderNames.IfMatch, out var values))
+        {
+            return new IfMatchPrecondition(IfMatchStatus.Missing, null);
+        }
+
+        if (values.Count != 1 || string.IsNullOrEmpty(values[0]) || values[0]!.Length > MaximumIfMatchLength)
+        {
+            return new IfMatchPrecondition(IfMatchStatus.Invalid, null);
+        }
+
+        IList<string> rawValues = [values[0]!];
+        if (!EntityTagHeaderValue.TryParseList(rawValues, out var entityTags)
+            || entityTags is null
+            || entityTags.Count != 1
+            || entityTags[0].Tag == "*")
+        {
+            return new IfMatchPrecondition(IfMatchStatus.Invalid, null);
+        }
+
+        var entityTag = entityTags[0];
+        if (entityTag.IsWeak)
+        {
+            return new IfMatchPrecondition(IfMatchStatus.Weak, null);
+        }
+
+        var tag = entityTag.Tag.ToString();
+        if (tag.Length < 2 || tag[0] != '"' || tag[^1] != '"')
+        {
+            return new IfMatchPrecondition(IfMatchStatus.Invalid, null);
+        }
+
+        return new IfMatchPrecondition(IfMatchStatus.Strong, tag[1..^1]);
+    }
+
+    private enum IfMatchStatus
+    {
+        Missing,
+        Invalid,
+        Weak,
+        Strong
+    }
+
+    private sealed record IfMatchPrecondition(IfMatchStatus Status, string? Version);
+
     private void SetNoStore() =>
         Response.Headers[HeaderNames.CacheControl] = "no-store";
 
@@ -423,7 +587,7 @@ public sealed class FiscalDocumentsController(ISender sender, LinkGenerator link
             error,
             Request.Path.Value,
             HttpContext.TraceIdentifier)
-            ?? throw new InvalidOperationException("The ingestion error has no HTTP mapping.");
+            ?? throw new InvalidOperationException("The application error has no HTTP mapping.");
         return ProblemResult(problem);
     }
 

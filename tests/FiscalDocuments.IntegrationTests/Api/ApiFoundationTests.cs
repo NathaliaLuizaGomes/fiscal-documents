@@ -76,16 +76,54 @@ public sealed class ApiFoundationTests
     }
 
     [Test]
-    public async Task Swagger_IsAvailableInDevelopmentAndDocumentsIngestion()
+    public async Task Swagger_IsAvailableInDevelopmentAndDocumentsAllImplementedBusinessRoutes()
     {
         using var response = await client.GetAsync("/swagger/v1/swagger.json");
         var body = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(body);
 
         Assert.That(response.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
         Assert.That(body, Does.Contain("\"title\": \"Fiscal Documents API\""));
         Assert.That(body, Does.Contain("\"/api/v1/fiscal-documents\""));
         Assert.That(body, Does.Contain("\"multipart/form-data\""));
         Assert.That(body, Does.Contain("\"format\": \"binary\""));
+
+        var itemPath = document.RootElement.GetProperty("paths")
+            .GetProperty("/api/v1/fiscal-documents/{id}");
+        var put = itemPath.GetProperty("put");
+        var delete = itemPath.GetProperty("delete");
+        var ifMatch = put.GetProperty("parameters").EnumerateArray()
+            .Single(parameter => parameter.GetProperty("name").GetString() == "If-Match");
+        var updateSchemaReference = put.GetProperty("requestBody").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema");
+        Assert.That(updateSchemaReference.GetProperty("$ref").GetString(),
+            Is.EqualTo("#/components/schemas/FiscalDocumentUpdateRequest"));
+        var updateSchema = document.RootElement.GetProperty("components").GetProperty("schemas")
+            .GetProperty("FiscalDocumentUpdateRequest");
+        var requiredUpdateFields = updateSchema.GetProperty("required")
+            .EnumerateArray().Select(property => property.GetString()).ToArray();
+        Assert.That(updateSchema.GetProperty("additionalProperties").GetBoolean(), Is.False);
+
+        Assert.That(put.GetProperty("description").GetString(),
+            Does.Contain("Operação administrativa destinada ao suporte interno"));
+        Assert.That(put.GetProperty("description").GetString(), Does.Contain("FiscalDocuments.Write"));
+        Assert.That(ifMatch.GetProperty("required").GetBoolean(), Is.True);
+        Assert.That(requiredUpdateFields, Is.EquivalentTo(new[]
+        {
+            "issuerTaxId", "issuedAt", "recipientTaxId", "stateCode", "totalAmount", "description", "reason"
+        }));
+        Assert.That(put.GetProperty("responses").GetProperty("200").GetProperty("headers")
+                .TryGetProperty("ETag", out _),
+            Is.True);
+        Assert.That(put.GetProperty("responses").GetProperty("200").GetProperty("headers")
+                .GetProperty("Cache-Control").GetProperty("description").GetString(),
+            Does.Contain("no-store"));
+        Assert.That(delete.GetProperty("responses").TryGetProperty("204", out _), Is.True);
+        Assert.That(delete.GetProperty("description").GetString(), Does.Contain("Não exige justificativa"));
+        Assert.That(delete.GetProperty("parameters").EnumerateArray()
+                .Single(parameter => parameter.GetProperty("name").GetString() == "If-Match")
+                .GetProperty("required").GetBoolean(),
+            Is.True);
     }
 
     [Test]
@@ -220,8 +258,13 @@ public sealed class ApiFoundationTests
     }
 
     [Test]
-    public void ApplicationErrorMapper_LeavesTimestampNotIncreasingUnmapped()
+    public void ApplicationErrorMapper_MapsNonIncreasingTimestampToSanitizedInternalError()
     {
-        Assert.That(ApplicationErrorHttpMapper.Map(ApplicationError.TimestampNotIncreasing), Is.Null);
+        var mapping = ApplicationErrorHttpMapper.Map(ApplicationError.TimestampNotIncreasing);
+
+        Assert.That(mapping, Is.Not.Null);
+        Assert.That(mapping!.StatusCode, Is.EqualTo(StatusCodes.Status500InternalServerError));
+        Assert.That(mapping.Code, Is.EqualTo("internal_error"));
+        Assert.That(mapping.Detail, Is.EqualTo("An unexpected error occurred."));
     }
 }

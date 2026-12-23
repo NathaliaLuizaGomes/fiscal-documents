@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace FiscalDocuments.IntegrationTests.Api;
@@ -17,7 +18,8 @@ internal sealed class FiscalDocumentsApiFactory(
     string? administrativeKey = ApiKeyAuthenticationTests.AdministrativeKey,
     string environment = "Development",
     bool removeIngestPermission = false,
-    bool removeReadPermission = false)
+    bool removeReadPermission = false,
+    TimeProvider? timeProvider = null)
     : WebApplicationFactory<Program>
 {
     internal ConcurrentQueue<string> LogMessages { get; } = new();
@@ -43,6 +45,12 @@ internal sealed class FiscalDocumentsApiFactory(
         builder.ConfigureTestServices(services =>
         {
             services.AddControllers().AddApplicationPart(typeof(AuthorizationTestController).Assembly);
+            if (timeProvider is not null)
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(timeProvider);
+            }
+
             if (removeIngestPermission)
             {
                 services.AddTransient<IClaimsTransformation, WithoutIngestPermissionClaimsTransformation>();

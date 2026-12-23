@@ -66,12 +66,27 @@ builder.Services.AddSwaggerGen(options =>
     });
     options.OperationFilter<FiscalDocumentIngestionOperationFilter>();
     options.OperationFilter<FiscalDocumentQueryOperationFilter>();
+    options.OperationFilter<FiscalDocumentAdministrativeOperationFilter>();
 });
 
 var app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.Use(async (context, next) =>
+{
+    if ((HttpMethods.IsPut(context.Request.Method) || HttpMethods.IsDelete(context.Request.Method))
+        && context.Request.Path.StartsWithSegments("/api/v1/fiscal-documents"))
+    {
+        context.Response.OnStarting(() =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Task.CompletedTask;
+        });
+    }
+
+    await next();
+});
 
 if (app.Environment.IsDevelopment())
 {

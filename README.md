@@ -1,6 +1,6 @@
 # FiscalDocuments
 
-Projeto de desafio técnico para uma API de documentos fiscais brasileiros. A solução usa EF Core/PostgreSQL e RabbitMQ para persistência e processamento assíncrono. A API oferece ingestão multipart, listagem paginada e consulta individual; atualização e exclusão permanecem no roadmap.
+Projeto de desafio técnico para uma API de documentos fiscais brasileiros. A solução usa EF Core/PostgreSQL e RabbitMQ para persistência e processamento assíncrono. A API oferece ingestão multipart, listagem paginada, consulta individual, atualização administrativa e exclusão física de documentos.
 
 ## Sistemas operacionais e pré-requisitos
 
@@ -43,7 +43,7 @@ Se `.env` já existir, não o sobrescreva. Edite-o localmente e substitua os pla
 
 A API registra `AddApplication()` e `AddInfrastructure()` usando `ConnectionStrings__FiscalDocuments`, fornecida pelo ambiente. Ela não carrega `.env` diretamente, não aplica migrations no startup e não registra Publisher, Dispatcher ou Consumer. O PostgreSQL precisa estar acessível; `/health/ready` retorna indisponível se houver migrations pendentes ou faltar alguma tabela esperada. A prontidão não depende do RabbitMQ.
 
-Estão disponíveis `GET /health/live`, `GET /health/ready`, `POST /api/v1/fiscal-documents`, `GET /api/v1/fiscal-documents` e `GET /api/v1/fiscal-documents/{id}`; Swagger UI fica em `/swagger` somente no ambiente `Development`. A API exige configuração válida de duas API Keys distintas antes de iniciar. Os endpoints de ingestão e leitura aplicam explicitamente `FiscalDocuments.Ingest` e `FiscalDocuments.Read`; os perfis operacional e administrativo podem consultar documentos. Health checks são anônimos. Liveness não acessa dependências e as respostas de health check não divulgam detalhes do banco.
+Estão disponíveis `GET /health/live`, `GET /health/ready`, `POST /api/v1/fiscal-documents`, `GET /api/v1/fiscal-documents`, `GET /api/v1/fiscal-documents/{id}`, `PUT /api/v1/fiscal-documents/{id}` e `DELETE /api/v1/fiscal-documents/{id}`; Swagger UI fica em `/swagger` somente no ambiente `Development`. A API exige configuração válida de duas API Keys distintas antes de iniciar. Ingestão e leitura aplicam explicitamente `FiscalDocuments.Ingest` e `FiscalDocuments.Read`; PUT e DELETE aplicam explicitamente `FiscalDocuments.Write`, disponível somente ao perfil administrativo. Health checks são anônimos. Liveness não acessa dependências e as respostas de health check não divulgam detalhes do banco.
 
 Configure a connection string externamente com valores locais autorizados e execute:
 
@@ -142,7 +142,7 @@ As consultas exigem `FiscalDocuments.Read` e API Key no header `X-Api-Key`. Os p
 
 Datas são comparadas pelo instante UTC; a resposta preserva o offset original representável no cadastro. `issuedFrom` isolado ou `issuedBefore` isolado é permitido; quando ambos são enviados, o primeiro precisa ser anterior ao segundo. A ordenação é emissão descendente e ID ascendente. Consultas são projetadas, filtradas e paginadas no banco, sem materializar o XML. A contagem e a página são consultas separadas e podem divergir sob concorrência; não há garantia de snapshot único.
 
-A resposta contém `items`, `totalCount`, `pageNumber`, `pageSize` e `totalPages`. Cada item apresenta `id`, tipo público textual, `stateCode`, `issuedAt` e `totalAmount`; a listagem omite identificadores fiscais. A consulta individual retorna `200`, `400` para UUID malformado ou vazio e `404` para documento inexistente. Seu DTO expõe os dados cadastrais atuais (inclusive `issuerTaxId` e `recipientTaxId`), `createdAt` e `updatedAt`, mas não o XML original, hash, identidade fiscal interna, versão, auditoria, Outbox ou Inbox. Ambos os endpoints retornam `Cache-Control: no-store`; o GET individual também fornece ETag forte baseado na versão opaca de concorrência já persistida. O ETag é estável para a versão atual e muda após atualização administrativa; `If-Match`, `If-None-Match` e cache condicional ainda não estão implementados.
+A resposta contém `items`, `totalCount`, `pageNumber`, `pageSize` e `totalPages`. Cada item apresenta `id`, tipo público textual, `stateCode`, `issuedAt` e `totalAmount`; a listagem omite identificadores fiscais. A consulta individual retorna `200`, `400` para UUID malformado ou vazio e `404` para documento inexistente. Seu DTO expõe os dados cadastrais atuais (inclusive `issuerTaxId` e `recipientTaxId`), `createdAt` e `updatedAt`, mas não o XML original, hash, identidade fiscal interna, versão, auditoria, Outbox ou Inbox. GETs retornam `Cache-Control: no-store`; o GET individual também fornece ETag forte baseado na versão opaca de concorrência já persistida. PUT e DELETE exigem esse ETag em `If-Match`; não há `If-None-Match` ou cache condicional.
 
 Exemplos (substitua placeholders; use valores sintéticos em testes):
 
@@ -160,6 +160,38 @@ curl --fail-with-body -i 'http://localhost:5112/api/v1/fiscal-documents/<uuid>' 
 Valores inválidos retornam Problem Details sanitizado sem ecoar o conteúdo recebido. A aplicação não registra query strings nos logs informativos padrão; proxies, gateways e infraestrutura externa também precisam ser configurados para não registrar identificadores fiscais ou credenciais. O filtro `taxId` não é validação fiscal e a API não declara conformidade integral com a LGPD. Os dados das consultas refletem o cadastro administrativo atual; o resumo assíncrono continua baseado no documento original.
 
 No Swagger de Development, use **Authorize** e informe a chave temporariamente. A autorização não é persistida pelo Swagger UI, mas permanece acessível ao contexto JavaScript da página enquanto estiver em uso. Não use Swagger em conexão HTTP não confiável. Ambientes reais exigem HTTPS, rotação e gestão segura de segredos, controles de rede e monitoramento. Um repositório público não significa que a aplicação esteja publicamente acessível: esta implementação não fornece identidade individual, não torna a API pronta para exposição irrestrita à internet e não representa declaração de conformidade integral com a LGPD.
+
+### Atualização administrativa e exclusão — Fase 6D
+
+`PUT /api/v1/fiscal-documents/{id}` exige perfil administrativo, policy `FiscalDocuments.Write`, `application/json` e um único ETag forte em `If-Match`, obtido pelo GET individual. É uma substituição completa: todas as propriedades devem estar presentes. `issuerTaxId` e `issuedAt` são obrigatórios; `recipientTaxId`, `stateCode`, `totalAmount` e `description` aceitam `null` explícito para remover seus valores. `reason` é obrigatório, não pode ser vazio e é persistido na auditoria. Propriedades JSON desconhecidas são rejeitadas. `issuedAt` exige timestamp ISO 8601 com offset explícito.
+
+Exemplo sintético:
+
+```bash
+curl --fail-with-body -X PUT 'http://localhost:5112/api/v1/fiscal-documents/<uuid>' \
+  -H 'X-Api-Key: <administrative-api-key>' \
+  -H 'If-Match: "<strong-etag-from-get>"' \
+  -H 'Content-Type: application/json' \
+  --data '{"issuerTaxId":"00000000000000","issuedAt":"2025-01-02T10:30:00-03:00","recipientTaxId":null,"stateCode":"SP","totalAmount":125.50,"description":"Correção cadastral sintética","reason":"Chamado sintético 123"}'
+```
+
+PowerShell:
+
+```powershell
+curl.exe --fail-with-body -X PUT 'http://localhost:5112/api/v1/fiscal-documents/<uuid>' `
+  -H 'X-Api-Key: <administrative-api-key>' `
+  -H 'If-Match: "<strong-etag-from-get>"' `
+  -H 'Content-Type: application/json' `
+  --data '{"issuerTaxId":"00000000000000","issuedAt":"2025-01-02T10:30:00-03:00","recipientTaxId":null,"stateCode":"SP","totalAmount":125.50,"description":"Correção cadastral sintética","reason":"Chamado sintético 123"}'
+```
+
+PUT retorna `200` com a representação cadastral atualizada, novo ETag e `Cache-Control: no-store`. Um no-op não altera versão nem cria auditoria. O XML original, hash, identidade fiscal, tipo, criação, resumo derivado do XML e eventos não são alterados; a atualização não é retificação fiscal oficial, cancelamento, substituição de XML ou alteração de assinatura. Dados cadastrais atuais podem, portanto, divergir do resumo histórico produzido a partir do documento original. A persistência da correção e a auditoria existente são atômicas. O ator vem da identidade server-side (`fiscal-documents:administrative`), nunca do corpo ou de headers arbitrários; uma API Key compartilhada identifica o perfil/cliente, não uma pessoa.
+
+`DELETE /api/v1/fiscal-documents/{id}` exige a mesma policy e `If-Match`, não recebe corpo nem exige justificativa. Sucesso retorna `204` sem corpo e `Cache-Control: no-store`; documento inexistente ou exclusão repetida retorna `404`. A comparação de versão e a exclusão são transacionais: documento, XML associado e resumo são removidos; eventos pendentes da Outbox são removidos na mesma operação. Inbox, auditorias anteriores e eventos já processados são preservados. Mensagens já publicadas, backups e cópias externas não são revogados. O Consumer trata mensagens tardias de documentos ausentes como terminais. Não existe auditoria durável específica para DELETE.
+
+Para ambos os endpoints: `400` para UUID inválido, JSON incompleto/inválido, header malformado ou formas válidas não suportadas (wildcard/lista de ETags); `401` para credencial ausente/inválida; `403` para perfil operacional; `404` para documento inexistente; `412` para ETag fraco ou desatualizado; `428` quando `If-Match` está ausente; `500` sanitizado para falha inesperada. Um campo `If-Match` vazio é recusado; se o servidor HTTP o normalizar como ausente, recebe 428. O `TestServer` usado pela suíte aplica essa normalização; o comportamento do header vazio na linha de transporte do Kestrel permanece para a validação da Fase 6F. `TimestampNotIncreasing` também retorna `500` genérico, sem `Retry-After`: não há evidência suficiente para classificá-lo como indisponibilidade transitória recuperável. O controle efetivo ocorre atomicamente na persistência; a API não usa ContentHash como versão.
+
+As respostas administrativas e fiscais usam `Cache-Control: no-store`. O sistema não registra justificativas, XML, chaves ou identificadores fiscais completos. A auditoria identifica o perfil configurado, não uma pessoa; controles adicionais de produção e avaliação LGPD continuam necessários. O Swagger de Development documenta policies, precondições, campos, imutabilidade, exemplos e respostas, mas não torna a API apropriada para exposição irrestrita à internet.
 
 ### Quick Start: migrations locais
 
@@ -299,7 +331,7 @@ Também é possível executar `docker compose down`: isso remove containers e a 
 
 A Fase 5D validou o pipeline assíncrono integrado. A Fase 5D.1 comprovou a reconexão RabbitMQ e a recuperação após indisponibilidade de conectividade PostgreSQL mantendo cada Worker ativo e o endpoint estável, sem alterações de produção, schema, contratos, dependências ou topologia. O teste de PostgreSQL por trigger continua sendo evidência separada de rollback transacional injetado. Esses testes não simulam crash físico, falha de disco ou perda permanente do broker. O descarte do publisher continua sem garantia de término dentro do `ShutdownTimeout`; a limpeza não é abandonada para simular cumprimento do prazo. Com prefetch 1, uma falha persistente ao confirmar a quarentena ainda pode bloquear uma instância do Consumer.
 
-A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks PostgreSQL, Swagger inicial e testes `WebApplicationFactory`. A Fase 6A.1 adicionou API Key, policies Read/Ingest/Write, fallback autenticado, health checks anônimos e integração Swagger. A Fase 6B implementou `POST /api/v1/fiscal-documents` com leitura multipart limitada, autorização explícita e persistência idempotente via Application. A Fase 6C implementou listagem paginada e consulta individual com filtros, ETag forte, política de leitura e resolução do `Location` da ingestão. Permanecem no roadmap: 6D atualização e exclusão; 6E documentação final e revisão dos contratos; 6F consolidação HTTP e validação com Kestrel real; avaliar a Demo UI; adicionar serviço dedicado de migrations ao Docker Compose; integrar API e Worker ao sucesso das migrations e aos health checks de infraestrutura; concluir Quick Start com `docker compose up --build`; validar o script PowerShell e um clone limpo; e concluir a revisão da entrega. A atualização administrativa deverá manter os campos mutáveis/imutáveis, motivo obrigatório, ETag/If-Match e política `FiscalDocuments.Write`, conforme documentado neste repositório.
+A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks PostgreSQL, Swagger inicial e testes `WebApplicationFactory`. A Fase 6A.1 adicionou API Key, policies Read/Ingest/Write, fallback autenticado, health checks anônimos e integração Swagger. A Fase 6B implementou `POST /api/v1/fiscal-documents` com leitura multipart limitada, autorização explícita e persistência idempotente via Application. A Fase 6C implementou listagem paginada e consulta individual com filtros, ETag forte, política de leitura e resolução do `Location` da ingestão. A Fase 6D implementou PUT/DELETE administrativos com `If-Match`, política `FiscalDocuments.Write`, auditoria de correções e exclusão transacional; aguarda revisão antes da consolidação. Permanecem no roadmap: 6E revisão final de Swagger/documentação e contratos; 6F consolidação HTTP e validação com Kestrel real; avaliar a Demo UI; adicionar serviço dedicado de migrations ao Docker Compose; integrar API e Worker ao sucesso das migrations e aos health checks de infraestrutura; concluir Quick Start com `docker compose up --build`; validar o script PowerShell e um clone limpo; e concluir a revisão da entrega.
 
 ### Roadmap de testes de carga
 

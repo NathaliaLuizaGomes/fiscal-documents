@@ -31,7 +31,8 @@ public static class ApplicationErrorHttpMapper
                 new(412, "concurrency_conflict", "Precondition Failed", "The resource has changed since it was retrieved."),
             ApplicationError.UnauthorizedAdministrativeOperation =>
                 new(403, "forbidden", "Forbidden", "The caller is not authorized to perform this operation."),
-            ApplicationError.TimestampNotIncreasing => null,
+            ApplicationError.TimestampNotIncreasing =>
+                new(500, "internal_error", "Internal Server Error", "An unexpected error occurred."),
             _ => null
         };
 }
