@@ -108,6 +108,26 @@ app.Use(async (context, next) =>
 
 if (app.Environment.IsDevelopment())
 {
+    app.UseDefaultFiles();
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        OnPrepareResponse = context =>
+        {
+            var headers = context.Context.Response.Headers;
+            headers["Content-Security-Policy"] =
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
+                "img-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; " +
+                "form-action 'self'; frame-ancestors 'none'";
+            headers["Referrer-Policy"] = "no-referrer";
+            headers["X-Content-Type-Options"] = "nosniff";
+            headers["X-Frame-Options"] = "DENY";
+            headers.CacheControl = "no-store";
+        }
+    });
+}
+
+if (app.Environment.IsDevelopment())
+{
     app.UseSwagger();
     app.UseSwaggerUI(options => options.ConfigObject.PersistAuthorization = false);
 }

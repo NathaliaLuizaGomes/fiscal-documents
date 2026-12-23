@@ -199,6 +199,96 @@ public sealed class ApiKeyAuthenticationTests
         Assert.That(document.RootElement.GetProperty("security").GetArrayLength(), Is.EqualTo(1));
         Assert.That(uiResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         Assert.That(ui, Does.Not.Contain("persistAuthorization: true"));
+        Assert.That(uiResponse.Headers.Contains("Content-Security-Policy"), Is.False);
+    }
+
+    [Test]
+    public async Task DemoUiAndLocalAssets_AreServedWithScopedSecurityHeadersInDevelopment()
+    {
+        using var pageResponse = await client.GetAsync("/");
+        using var stylesResponse = await client.GetAsync("/styles.css");
+        using var scriptResponse = await client.GetAsync("/app.js");
+        var page = await pageResponse.Content.ReadAsStringAsync();
+        var styles = await stylesResponse.Content.ReadAsStringAsync();
+        var script = await scriptResponse.Content.ReadAsStringAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(pageResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(pageResponse.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/html"));
+            Assert.That(stylesResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(stylesResponse.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/css"));
+            Assert.That(scriptResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(
+                scriptResponse.Content.Headers.ContentType?.MediaType,
+                Is.AnyOf("text/javascript", "application/javascript"));
+        });
+
+        foreach (var response in new[] { pageResponse, stylesResponse, scriptResponse })
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    response.Headers.GetValues("Content-Security-Policy").Single(),
+                    Is.EqualTo(
+                        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
+                        "img-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; " +
+                        "form-action 'self'; frame-ancestors 'none'"));
+                Assert.That(response.Headers.GetValues("Referrer-Policy").Single(), Is.EqualTo("no-referrer"));
+                Assert.That(response.Headers.GetValues("X-Content-Type-Options").Single(), Is.EqualTo("nosniff"));
+                Assert.That(response.Headers.GetValues("X-Frame-Options").Single(), Is.EqualTo("DENY"));
+                Assert.That(response.Headers.CacheControl?.ToString(), Is.EqualTo("no-store"));
+            });
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(page, Does.Contain("<script src=\"/app.js\" defer></script>"));
+            Assert.That(page, Does.Contain("href=\"/styles.css\""));
+            Assert.That(page, Does.Not.Contain("<script>"));
+            Assert.That(page, Does.Not.Contain("<style>"));
+            Assert.That(page + styles + script, Does.Not.Contain(OperationalKey));
+            Assert.That(page + styles + script, Does.Not.Contain(AdministrativeKey));
+            Assert.That(script, Does.Not.Contain("localStorage"));
+            Assert.That(script, Does.Not.Contain("sessionStorage"));
+            Assert.That(script, Does.Not.Contain("innerHTML"));
+            Assert.That(script, Does.Not.Contain("eval("));
+            Assert.That(page + styles + script, Does.Not.Contain("https://"));
+        });
+    }
+
+    [Test]
+    public async Task DemoUi_IsNotServedOutsideDevelopmentAndApiStillRequiresAuthentication()
+    {
+        using var productionFactory = new FiscalDocumentsApiFactory(
+            ConnectionString,
+            OperationalKey,
+            AdministrativeKey,
+            "Production");
+        using var productionClient = productionFactory.CreateClient();
+
+        using var page = await productionClient.GetAsync("/");
+        using var script = await productionClient.GetAsync("/app.js");
+        using var api = await productionClient.GetAsync("/api/v1/fiscal-documents");
+        using var authorizedPageRequest = new HttpRequestMessage(HttpMethod.Get, "/");
+        authorizedPageRequest.Headers.TryAddWithoutValidation(
+            ApiKeyAuthenticationDefaults.HeaderName,
+            OperationalKey);
+        using var authorizedPage = await productionClient.SendAsync(authorizedPageRequest);
+        using var authorizedScriptRequest = new HttpRequestMessage(HttpMethod.Get, "/app.js");
+        authorizedScriptRequest.Headers.TryAddWithoutValidation(
+            ApiKeyAuthenticationDefaults.HeaderName,
+            OperationalKey);
+        using var authorizedScript = await productionClient.SendAsync(authorizedScriptRequest);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(script.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(api.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(authorizedPage.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(authorizedScript.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        });
     }
 
     [Test]

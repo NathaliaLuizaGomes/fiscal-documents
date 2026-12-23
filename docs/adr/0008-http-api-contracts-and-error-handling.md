@@ -1,6 +1,6 @@
 # ADR 0008: Fundação HTTP, contratos REST e tratamento de erros
 
-- **Status:** Aceito; fundação HTTP implementada nas Fases 6A/6A.1, ingestão na Fase 6B, consultas na Fase 6C, operações administrativas na Fase 6D, OpenAPI na Fase 6E (aprovada e consolidada). Validação com Kestrel da Fase 6F concluída e aguardando revisão.
+- **Status:** Aceito; fundação HTTP implementada nas Fases 6A/6A.1, ingestão na Fase 6B, consultas na Fase 6C, operações administrativas na Fase 6D, OpenAPI na Fase 6E e validação Kestrel na Fase 6F aprovadas e consolidadas.
 - **Data:** 2026-12-22
 
 ## Contexto
@@ -135,7 +135,7 @@ Swagger ou documentação de uso interno não substituem autorização. Ambiente
 
 A API centraliza composição, erros e saúde sem mover regras da Application ou acoplar o host HTTP ao broker. A ingestão mantém o multipart limitado e a Outbox transacional sem publicar na requisição. PUT/DELETE reutilizam os casos de uso e a versão persistida, preservando a separação de dados cadastrais atuais, XML e resumo original. O readiness evita declarar uma API utilizável quando o banco está conectado, mas as migrations/tabelas necessárias não estão disponíveis.
 
-O processo da API requer conexão PostgreSQL e duas chaves distintas desde a inicialização. A API ainda não configura TLS ou identidade individual; a credencial compartilhada não fornece responsabilização pessoal nem torna o serviço pronto para exposição irrestrita à internet. A Fase 6E está consolidada. A validação Kestrel da Fase 6F foi executada e aguarda revisão antes da consolidação ou início da Fase 7.
+O processo da API requer conexão PostgreSQL e duas chaves distintas desde a inicialização. A API ainda não configura TLS ou identidade individual; a credencial compartilhada não fornece responsabilização pessoal nem torna o serviço pronto para exposição irrestrita à internet. As Fases 6E e 6F foram consolidadas antes da Fase 7.
 
 ## Histórico
 
@@ -145,7 +145,7 @@ Na Fase 6D, PUT/DELETE foram conectados aos Commands existentes com policy admin
 
 Na Fase 6E, o OpenAPI passou a incluir os dois health checks anônimos, tags explícitas, descrição de schemas e respostas, exemplos sintéticos e distinção entre propriedades obrigatórias não nulas e propriedades nullable no PUT. Foi revisada e consolidada antes da Fase 6F.
 
-Na Fase 6F, Kestrel passou a restringir health checks a GET/HEAD, retornar 405 com `Allow: GET, HEAD` para demais verbos e documentar GET/HEAD no OpenAPI. Testes com Kestrel, PostgreSQL, RabbitMQ, Worker e curl executaram os cenários registrados nesta decisão. Não foram alterados Domain, Application, Infrastructure, schema, migrations, dependências ou contratos de negócio. A validação aguarda revisão; o teto combinado multipart exato e as limitações de desconexão registradas acima não foram extrapolados para garantias mais amplas.
+Na Fase 6F, Kestrel passou a restringir health checks a GET/HEAD, retornar 405 com `Allow: GET, HEAD` para demais verbos e documentar GET/HEAD no OpenAPI. Testes com Kestrel, PostgreSQL, RabbitMQ, Worker e curl executaram os cenários registrados nesta decisão. Não foram alterados Domain, Application, Infrastructure, schema, migrations, dependências ou contratos de negócio. A fase foi revisada, aprovada e consolidada; o teto combinado multipart exato e as limitações de desconexão registradas acima não foram extrapolados para garantias mais amplas.
 
 ## Referências
 

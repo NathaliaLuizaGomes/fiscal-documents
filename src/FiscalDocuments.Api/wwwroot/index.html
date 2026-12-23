@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Demonstração de ingestão de documentos fiscais XML.">
+    <title>Fiscal Documents — Fiscal XML Processing Platform</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#main">Pular para o conteúdo</a>
+    <header class="site-header">
+        <a class="brand" href="/" aria-label="Fiscal Documents — página inicial">
+            <span class="brand-mark" aria-hidden="true">FD</span>
+            <span class="brand-copy">
+                <span class="brand-name">Fiscal Documents</span>
+                <span class="brand-tagline">Fiscal XML Processing Platform</span>
+            </span>
+        </a>
+        <a class="documentation-link" href="/swagger">Documentação API <span aria-hidden="true">↗</span></a>
+    </header>
+
+    <main id="main">
+        <section class="intro" aria-labelledby="page-title">
+            <p class="eyebrow">DEMONSTRAÇÃO DE INGESTÃO</p>
+            <h1 id="page-title">Envie seus documentos fiscais em XML.</h1>
+            <p class="intro-copy">
+                Envie um XML original e consulte os dados extraídos pela API.
+                A aplicação identifica o perfil fiscal no servidor.
+            </p>
+            <ul class="supported-types" aria-label="Perfis suportados">
+                <li>NFe 4.00</li>
+                <li>CTe 4.00</li>
+                <li>NFS-e nacional 1.01</li>
+            </ul>
+        </section>
+
+        <section class="workspace" aria-label="Envio de documento fiscal">
+            <form id="upload-form" class="panel upload-panel" novalidate>
+                <div class="panel-heading">
+                    <span class="step-number" aria-hidden="true">01</span>
+                    <div>
+                        <p class="eyebrow">NOVO DOCUMENTO</p>
+                        <h2>Preparar envio</h2>
+                    </div>
+                </div>
+
+                <div class="field-group">
+                    <label for="api-key">API Key</label>
+                    <div class="credential-control">
+                        <input
+                            id="api-key"
+                            name="api-key"
+                            type="password"
+                            autocomplete="off"
+                            autocapitalize="off"
+                            spellcheck="false"
+                            aria-describedby="credential-help">
+                        <button id="clear-credential" class="text-button" type="button">Limpar</button>
+                    </div>
+                    <p id="credential-help" class="field-help">
+                        A credencial fica somente nesta página e será enviada no header X-Api-Key.
+                        Ela permanece acessível ao contexto do navegador enquanto estiver em uso.
+                    </p>
+                </div>
+
+                <div class="field-group file-group">
+                    <span class="field-label">Arquivo XML</span>
+                    <input
+                        id="file-input"
+                        class="visually-hidden"
+                        type="file"
+                        accept=".xml,application/xml,text/xml"
+                        aria-label="Selecionar arquivo XML">
+                    <button id="drop-zone" class="drop-zone" type="button" aria-describedby="file-help">
+                        <span class="upload-mark" aria-hidden="true">↑</span>
+                        <span class="drop-title">Arraste o arquivo para cá</span>
+                        <span class="drop-subtitle">ou selecione um XML no dispositivo</span>
+                    </button>
+                    <p id="file-help" class="field-help">
+                        Um arquivo por envio. Limite de 5 MiB. A validação final é feita pela API.
+                    </p>
+                    <div class="selected-file" aria-live="polite">
+                        <span id="file-name" class="file-name">Nenhum arquivo selecionado</span>
+                        <span id="file-size" class="file-size"></span>
+                        <button id="remove-file" class="text-button" type="button" hidden>Remover</button>
+                    </div>
+                </div>
+
+                <div class="form-actions">
+                    <button id="submit-upload" class="primary-button" type="submit" disabled>
+                        Processar documento
+                    </button>
+                    <span id="busy-indicator" class="spinner" role="status" aria-label="Requisição em andamento" hidden></span>
+                </div>
+                <p id="request-status" class="request-status" data-state="info" role="status" aria-live="polite">
+                    Informe a API Key e selecione um arquivo para começar.
+                </p>
+            </form>
+
+            <section id="result-panel" class="panel result-panel" aria-labelledby="result-title" hidden>
+                <div class="panel-heading">
+                    <span class="step-number result-step" aria-hidden="true">02</span>
+                    <div>
+                        <p class="eyebrow">RESULTADO DA INGESTÃO</p>
+                        <h2 id="result-title">Documento recebido</h2>
+                    </div>
+                </div>
+                <dl id="result-details" class="result-details"></dl>
+                <p id="async-message" class="async-message"></p>
+                <p id="problem-meta" class="problem-meta" hidden></p>
+                <div class="result-actions">
+                    <button id="refresh-details" class="secondary-button" type="button" hidden>
+                        Consultar documento novamente
+                    </button>
+                    <button id="new-upload" class="text-button" type="button" hidden>
+                        Iniciar novo envio
+                    </button>
+                </div>
+            </section>
+        </section>
+
+        <p class="privacy-note">
+            Esta interface é uma ferramenta de demonstração para uso controlado.
+            Não a exponha à internet sem os controles de segurança apropriados.
+        </p>
+    </main>
+
+    <footer class="site-footer">
+        <span>Fiscal Documents</span>
+        <span>XML original preservado; processamento do resumo é assíncrono.</span>
+    </footer>
+</body>
+</html>

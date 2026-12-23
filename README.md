@@ -53,7 +53,7 @@ A API registra `AddApplication()` e `AddInfrastructure()` usando `ConnectionStri
 
 Estão disponíveis `GET` e `HEAD /health/live`, `GET` e `HEAD /health/ready`, `POST /api/v1/fiscal-documents`, `GET /api/v1/fiscal-documents`, `GET /api/v1/fiscal-documents/{id}`, `PUT /api/v1/fiscal-documents/{id}` e `DELETE /api/v1/fiscal-documents/{id}`. Outros métodos nos health checks retornam `405 Method Not Allowed` com `Allow: GET, HEAD`; HEAD não retorna corpo. Não há endpoint para download do XML ou consulta do resumo. Swagger UI em `/swagger` e o documento `/swagger/v1/swagger.json` ficam disponíveis somente no ambiente `Development`. A API exige configuração válida de duas API Keys distintas antes de iniciar. Ingestão e leitura aplicam explicitamente `FiscalDocuments.Ingest` e `FiscalDocuments.Read`; PUT e DELETE aplicam explicitamente `FiscalDocuments.Write`, disponível somente ao perfil administrativo. Health checks são anônimos. Liveness não acessa dependências e as respostas de health check não divulgam detalhes do banco.
 
-O OpenAPI v1 agrupa operações nas tags **Fiscal Documents** e **Health**, documenta `X-Api-Key` nas operações protegidas e deixa os health checks anônimos. Health checks são documentados para GET; o `MapHealthChecks` atual não restringe outros verbos HTTP, e um teste com `WebApplicationFactory` confirma que POST também é atendido. O Swagger UI não persiste autorização. Readiness verifica PostgreSQL e o estado do schema/migrations, mas não consulta RabbitMQ nem garante que todas as operações estejam disponíveis.
+O OpenAPI v1 agrupa operações nas tags **Fiscal Documents** e **Health**, documenta `X-Api-Key` nas operações protegidas e deixa os health checks anônimos. Health checks aceitam somente GET e HEAD; outros métodos retornam 405 com `Allow: GET, HEAD`. O Swagger UI não persiste autorização. Readiness verifica PostgreSQL e o estado do schema/migrations, mas não consulta RabbitMQ nem garante que todas as operações estejam disponíveis.
 
 Configure a connection string externamente com valores locais autorizados e execute:
 
@@ -105,6 +105,18 @@ Esta versão aceita uma chave por perfil; a rotação requer atualizar a configu
 Envie a credencial exclusivamente no header `X-Api-Key`. Credenciais vazias, inválidas, longas demais ou em headers repetidos são recusadas; comparações usam digests SHA-256 de tamanho fixo e `FixedTimeEquals`. Isso reduz diferenças óbvias de comparação, mas não representa garantia absoluta contra todos os ataques de timing. Respostas de autenticação inválida são 401 com `WWW-Authenticate: ApiKey`; uma identidade válida sem policy exigida recebe 403. As respostas não refletem chaves ou motivos internos.
 
 `ICurrentActor` recebe um identificador estável definido pelo servidor, como `fiscal-documents:operational`, nunca a chave ou identidade de headers do cliente. Uma chave compartilhada identifica um cliente/perfil, não uma pessoa; auditoria individual exige credenciais por operador ou mecanismo de identidade mais completo. O adaptador retorna `null` para principal anônimo.
+
+### Interface de demonstração — Fase 7
+
+Em `Development`, a interface está disponível na raiz da API, por exemplo `http://localhost:5112/`; em outros ambientes ela e seus recursos estáticos não são servidos. O link **Documentação API** abre o Swagger em `/swagger`, também restrito a `Development`. A interface é um complemento ao Swagger, não um sistema de gerenciamento fiscal.
+
+Informe uma API Key operacional válida no campo de senha, selecione ou arraste um único XML sintético e envie. O navegador envia o arquivo original por `multipart/form-data` no campo `file`; o servidor continua responsável pela validação. A checagem de 5 MiB no cliente é apenas informativa, e o limite definitivo da API também restringe o overhead multipart. A UI aceita perfis suportados pelo servidor: NFe 4.00, CTe 4.00 e NFS-e nacional 1.01. Exemplos sintéticos: `samples/xml/nfe/nfe.xml`, `samples/xml/cte/cte.xml` e `samples/xml/nfse/nfse-nacional.xml`; eles não são disponibilizados como arquivos estáticos.
+
+`201 Created` indica uma nova persistência; `200 OK` indica reenvio idêntico já recebido. Ambos retornam somente o ID na resposta de ingestão. A interface consulta `GET /api/v1/fiscal-documents/{id}` com a mesma API Key para mostrar os dados úteis disponíveis, omitindo CPF/CNPJ completos. Ela não usa um `Location` arbitrário nem segue redirecionamentos com a credencial. Um `409 Conflict` indica identidade fiscal igual com conteúdo divergente. Erros mostram mensagens sanitizadas e, quando fornecidos, o código público e o `TraceId` de Problem Details.
+
+A ingestão persiste documento, XML original e evento Outbox; não confirma que o Consumer já processou a mensagem ou gerou o resumo. Não existe endpoint público para consultar a conclusão do processamento, e a interface explicita essa limitação.
+
+A API Key fica temporariamente no campo da página e na memória do JavaScript enquanto utilizada. Não é inserida em URLs, cookies, `localStorage` ou `sessionStorage`; ainda assim, permanece acessível ao contexto do navegador durante o uso. A interface usa recursos locais, CSP sem scripts/estilos inline, `Referrer-Policy: no-referrer`, proteção contra framing, `nosniff` e `Cache-Control: no-store`. A exposição exclusiva em `Development` e esses cabeçalhos não tornam a API pronta para exposição irrestrita à internet; use apenas em ambiente controlado e proteja as credenciais.
 
 ### Ingestão de documentos
 
@@ -384,12 +396,13 @@ A Fase 5D validou o pipeline assíncrono integrado. A Fase 5D.1 comprovou a reco
 
 A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks PostgreSQL, Swagger inicial e testes `WebApplicationFactory`. A Fase 6A.1 adicionou API Key, policies Read/Ingest/Write, fallback autenticado, health checks anônimos e integração Swagger. A Fase 6B implementou `POST /api/v1/fiscal-documents` com leitura multipart limitada, autorização explícita e persistência idempotente via Application. A Fase 6C implementou listagem paginada e consulta individual com filtros, ETag forte, política de leitura e resolução do `Location` da ingestão. A Fase 6D implementou PUT/DELETE administrativos com `If-Match`, policy `FiscalDocuments.Write`, auditoria de correções e exclusão transacional; foi revisada, aprovada e consolidada. A Fase 6E foi revisada, aprovada e consolidada antes do início da Fase 6F.
 
-Na Fase 6F, 12 testes NUnit com Kestrel real passaram, incluindo limites HTTP, fluxo integrado NFe/CTe/NFS-e, idempotência concorrente, independência da ingestão em relação ao RabbitMQ, recuperação do outbox, fluxo administrativo e segurança. A sequência equivalente aos exemplos do README também foi executada por `curl` contra hosts e containers descartáveis. O relatório desta fase registra limites observados e cenários não comprovados. A Fase 6F aguarda revisão e não está consolidada; a Fase 7 não foi iniciada.
+Na Fase 6F, 12 testes NUnit com Kestrel real passaram, incluindo limites HTTP, fluxo integrado NFe/CTe/NFS-e, idempotência concorrente, independência da ingestão em relação ao RabbitMQ, recuperação do outbox, fluxo administrativo e segurança. A sequência equivalente aos exemplos do README também foi executada por `curl` contra hosts e containers descartáveis. O relatório desta fase registra limites observados e cenários não comprovados. A Fase 6F foi revisada, aprovada e consolidada em `d2d0482`.
 
-- **7 — Demo UI:** interface opcional de upload, somente após os requisitos obrigatórios.
+- **7 — Demo UI:** interface visual de ingestão implementada e aguardando revisão antes da consolidação.
 - **8 — Docker Compose completo:** serviço dedicado de migrations, coordenação de API/Worker com migrations e health checks de infraestrutura, Quick Start com `docker compose up --build` e validação do script PowerShell.
 - **9 — Testes de carga:** ingestão e consultas com métricas medidas e reproduzíveis; ainda sem benchmarks executados.
-- **10 — Entrega:** validação em clone limpo, documentação final e revisão da entrega.
+- **9.1 — Homologação manual:** gate obrigatório da desenvolvedora para interface, Swagger, Compose, fluxos fiscais, persistência, Outbox/Inbox, RabbitMQ, logs e README; ainda não iniciada.
+- **10 — Entrega:** somente após aprovação manual explícita da Fase 9.1, validar clone limpo, documentação final e revisão da entrega.
 
 ### Roadmap de testes de carga
 

@@ -164,6 +164,8 @@ public sealed class KestrelHttpEndToEndTests
     public async Task Swagger_IsServedOnlyInDevelopmentOverKestrel()
     {
         using var development = await client.GetAsync("/swagger/v1/swagger.json");
+        using var developmentUi = await client.GetAsync("/");
+        using var developmentScript = await client.GetAsync("/app.js");
         await using var productionApi = await KestrelApiProcess.StartAsync(
             connectionString, operationalKey, administrativeKey, environment: "Production");
         using var productionClient = new HttpClient
@@ -174,9 +176,29 @@ public sealed class KestrelHttpEndToEndTests
         using var productionRequest = new HttpRequestMessage(HttpMethod.Get, "/swagger/v1/swagger.json");
         productionRequest.Headers.TryAddWithoutValidation("X-Api-Key", operationalKey);
         using var production = await productionClient.SendAsync(productionRequest);
+        using var productionUi = await productionClient.GetAsync("/");
+        using var productionScript = await productionClient.GetAsync("/app.js");
+        using var protectedApi = await productionClient.GetAsync("/api/v1/fiscal-documents");
+        using var authorizedUiRequest = new HttpRequestMessage(HttpMethod.Get, "/");
+        authorizedUiRequest.Headers.TryAddWithoutValidation("X-Api-Key", operationalKey);
+        using var authorizedUi = await productionClient.SendAsync(authorizedUiRequest);
+        using var authorizedScriptRequest = new HttpRequestMessage(HttpMethod.Get, "/app.js");
+        authorizedScriptRequest.Headers.TryAddWithoutValidation("X-Api-Key", operationalKey);
+        using var authorizedScript = await productionClient.SendAsync(authorizedScriptRequest);
 
         Assert.That(development.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(developmentUi.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(developmentScript.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(
+            developmentUi.Headers.GetValues("Content-Security-Policy").Single(),
+            Does.Contain("frame-ancestors 'none'"));
+        Assert.That(developmentUi.Headers.CacheControl?.ToString(), Is.EqualTo("no-store"));
         Assert.That(production.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(productionUi.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(productionScript.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(authorizedUi.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(authorizedScript.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(protectedApi.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]
