@@ -9,6 +9,9 @@
 **/coverage
 **/*.user
 **/*.suo
+*.sln.DotSettings.user
+.DS_Store
+**/.DS_Store
 **/AGENTS.md
 **/copilot-instructions.md
 **/.copilot-instructions.md

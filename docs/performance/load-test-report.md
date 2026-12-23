@@ -6,12 +6,11 @@ Data das execuções: 2026-12-23 UTC. As medições representam somente este amb
 
 **GO técnico com ressalva de performance**, aprovado pela desenvolvedora em 2026-12-23, considerando o prazo do desafio. A ressalva permanece: uma das duas repetições moderadas da consulta individual descartou 16 iterações e apresentou P95 de 516,88 ms e P99 de 2.908,79 ms. A outra repetição, no mesmo perfil configurado, concluiu sem descartes e com P95 de 13,14 ms. Uma confirmação posterior a 1 req/s também foi normal. A causa da variabilidade permanece indeterminada. A investigação complementar de latência não foi realizada; o aceite não significa que o comportamento foi corrigido nem que o perfil moderado seja reproduzível. Não foi definido um SLO arbitrário para classificar os tempos como aceitáveis ou não.
 
-Não houve erro HTTP, OOM, reinício de serviço, perda, duplicidade ou backlog persistente nas execuções relatadas. O aceite é de GO com ressalva, não uma conclusão de que a latência está resolvida. O limite de seis VUs, a variabilidade de recursos do Docker Desktop compartilhado e a execução local são hipóteses, não causas comprovadas. Não houve alteração de produção, schema, índices ou configurações. A Fase 9.1 e a Fase 10 não foram iniciadas; a homologação manual da Fase 9.1 é o próximo passo, sob condução/autorização da desenvolvedora.
+Não houve erro HTTP, OOM, reinício de serviço, perda, duplicidade ou backlog persistente nas execuções relatadas. O aceite é de GO com ressalva, não uma conclusão de que a latência está resolvida. O limite de seis VUs, a variabilidade de recursos do Docker Desktop compartilhado e a execução local são hipóteses, não causas comprovadas. Não houve alteração de produção, schema, índices ou configurações. Na data dessas medições, as Fases 9.1 e 10 ainda não haviam começado. Posteriormente, a responsável encerrou a homologação manual da Fase 9.1 com escopo reduzido; o que foi e não foi verificado manualmente está discriminado em [Release Readiness](../release-readiness.md).
 
 ## Estado do Git
 
-- Inicial: branch `main`, HEAD `250c128fb85e6a14572fc232fb09b7f34ac12c85`, worktree e staging limpos.
-- Final desta execução: mesmo branch e HEAD; alterações locais somente em documentação e `tests/FiscalDocuments.LoadTests/`. Nenhum commit ou push.
+- Estado registrado ao concluir a execução original da Fase 9: branch `main`, HEAD `250c128fb85e6a14572fc232fb09b7f34ac12c85`, worktree e staging inicialmente limpos; ao final, alterações locais somente em documentação e `tests/FiscalDocuments.LoadTests/`. Nenhum commit ou push naquela execução.
 - A composição de carga e seus dados foram descartados; nenhum arquivo `.env` real, banco ou container preexistente foi usado ou alterado.
 
 ## Ferramenta e comparação
