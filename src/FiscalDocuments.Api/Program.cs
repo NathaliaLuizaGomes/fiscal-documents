@@ -82,6 +82,17 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.Use(async (context, next) =>
 {
+    var isHealthCheckPath = context.Request.Path.Equals("/health/live", StringComparison.OrdinalIgnoreCase)
+        || context.Request.Path.Equals("/health/ready", StringComparison.OrdinalIgnoreCase);
+    if (isHealthCheckPath
+        && !HttpMethods.IsGet(context.Request.Method)
+        && !HttpMethods.IsHead(context.Request.Method))
+    {
+        context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+        context.Response.Headers["Allow"] = "GET, HEAD";
+        return;
+    }
+
     if ((HttpMethods.IsPut(context.Request.Method) || HttpMethods.IsDelete(context.Request.Method))
         && context.Request.Path.StartsWithSegments("/api/v1/fiscal-documents"))
     {

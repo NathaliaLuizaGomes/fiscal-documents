@@ -53,14 +53,22 @@ public sealed class ApiFoundationTests
     }
 
     [Test]
-    public async Task HealthCheckMapping_AlsoAcceptsPostWithoutAuthentication()
+    public async Task HealthChecks_AllowGetAndHeadAndRejectOtherMethodsAnonymously()
     {
+        using var get = await client.GetAsync("/health/live");
+        using var head = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/health/live"));
         using var request = new HttpRequestMessage(HttpMethod.Post, "/health/live");
-        using var response = await client.SendAsync(request);
-        using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        using var post = await client.SendAsync(request);
+        using var optionsRequest = new HttpRequestMessage(HttpMethod.Options, "/health/live");
+        using var options = await client.SendAsync(optionsRequest);
 
-        Assert.That(response.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
-        Assert.That(body.RootElement.GetProperty("status").GetString(), Is.EqualTo("Healthy"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(get.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
+            Assert.That(head.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.OK));
+            Assert.That(post.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.MethodNotAllowed));
+            Assert.That(options.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.MethodNotAllowed));
+        });
     }
 
     [Test]
@@ -108,8 +116,8 @@ public sealed class ApiFoundationTests
         Assert.That(GetMethods(paths, "/api/v1/fiscal-documents"), Is.EquivalentTo(new[] { "get", "post" }));
         Assert.That(GetMethods(paths, "/api/v1/fiscal-documents/{id}"),
             Is.EquivalentTo(new[] { "delete", "get", "put" }));
-        Assert.That(GetMethods(paths, "/health/live"), Is.EquivalentTo(new[] { "get" }));
-        Assert.That(GetMethods(paths, "/health/ready"), Is.EquivalentTo(new[] { "get" }));
+        Assert.That(GetMethods(paths, "/health/live"), Is.EquivalentTo(new[] { "get", "head" }));
+        Assert.That(GetMethods(paths, "/health/ready"), Is.EquivalentTo(new[] { "get", "head" }));
         Assert.That(root.GetProperty("security").GetArrayLength(), Is.EqualTo(1));
         var apiKeyScheme = root.GetProperty("components").GetProperty("securitySchemes")
             .GetProperty(ApiKeyAuthenticationDefaults.Scheme);
@@ -119,10 +127,14 @@ public sealed class ApiFoundationTests
 
         var live = paths.GetProperty("/health/live").GetProperty("get");
         var ready = paths.GetProperty("/health/ready").GetProperty("get");
+        var liveHead = paths.GetProperty("/health/live").GetProperty("head");
+        var readyHead = paths.GetProperty("/health/ready").GetProperty("head");
         Assert.That(live.GetProperty("tags")[0].GetString(), Is.EqualTo("Health"));
         Assert.That(ready.GetProperty("tags")[0].GetString(), Is.EqualTo("Health"));
         Assert.That(live.GetProperty("security").GetArrayLength(), Is.Zero);
         Assert.That(ready.GetProperty("security").GetArrayLength(), Is.Zero);
+        Assert.That(liveHead.GetProperty("responses").GetProperty("200").TryGetProperty("content", out _), Is.False);
+        Assert.That(readyHead.GetProperty("responses").GetProperty("503").TryGetProperty("content", out _), Is.False);
         Assert.That(live.GetProperty("responses").TryGetProperty("200", out _), Is.True);
         Assert.That(live.GetProperty("responses").TryGetProperty("503", out _), Is.False);
         Assert.That(ready.GetProperty("responses").TryGetProperty("503", out _), Is.True);

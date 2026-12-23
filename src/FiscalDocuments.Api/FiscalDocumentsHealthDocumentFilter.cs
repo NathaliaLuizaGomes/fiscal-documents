@@ -19,14 +19,16 @@ public sealed class FiscalDocumentsHealthDocumentFilter : IDocumentFilter
         swaggerDoc.Paths["/health/live"] = CreateHealthPath(
             "Verifica se o processo está ativo.",
             "A rota é anônima e verifica somente o processo, sem acessar dependências. " +
-            "GET é o método documentado; o mapeamento atual não restringe outros verbos HTTP. " +
+            "GET retorna JSON; HEAD retorna os mesmos status sem corpo. Outros métodos retornam 405 " +
+            "com `Allow: GET, HEAD`. " +
             "Exemplo sintético: `{ \"status\": \"Healthy\" }`.",
             includeUnavailableResponse: false);
         swaggerDoc.Paths["/health/ready"] = CreateHealthPath(
             "Verifica a prontidão do serviço.",
             "A rota é anônima e verifica PostgreSQL, schema e migrations. Não depende do RabbitMQ " +
             "e não garante disponibilidade de todas as operações. Respostas expõem somente o estado geral. " +
-            "GET é o método documentado; o mapeamento atual não restringe outros verbos HTTP. " +
+            "GET retorna JSON; HEAD retorna os mesmos status sem corpo. Outros métodos retornam 405 " +
+            "com `Allow: GET, HEAD`. " +
             "Exemplos sintéticos: `{ \"status\": \"Healthy\" }` ou `{ \"status\": \"Unhealthy\" }`.",
             includeUnavailableResponse: true);
     }
@@ -36,28 +38,47 @@ public sealed class FiscalDocumentsHealthDocumentFilter : IDocumentFilter
         string description,
         bool includeUnavailableResponse)
     {
-        var responses = new OpenApiResponses
-        {
-            ["200"] = JsonResponse("Health check aprovado.")
-        };
-        if (includeUnavailableResponse)
-        {
-            responses["503"] = JsonResponse("Health check indisponível; detalhes internos não são expostos.");
-        }
-
         return new OpenApiPathItem
         {
             Operations = new Dictionary<HttpMethod, OpenApiOperation>
             {
-                [HttpMethod.Get] = new OpenApiOperation
-                {
-                    Tags = new HashSet<OpenApiTagReference> { new("Health") },
-                    Summary = summary,
-                    Description = description,
-                    Security = [],
-                    Responses = responses
-                }
+                [HttpMethod.Get] = CreateHealthOperation(
+                    summary, description, includeUnavailableResponse, isHead: false),
+                [HttpMethod.Head] = CreateHealthOperation(
+                    summary, description, includeUnavailableResponse, isHead: true)
             }
+        };
+    }
+
+    private static OpenApiOperation CreateHealthOperation(
+        string summary,
+        string description,
+        bool includeUnavailableResponse,
+        bool isHead)
+    {
+        var responses = new OpenApiResponses
+        {
+            ["200"] = isHead
+                ? new OpenApiResponse { Description = "Health check aprovado; sem corpo na resposta HEAD." }
+                : JsonResponse("Health check aprovado.")
+        };
+        if (includeUnavailableResponse)
+        {
+            responses["503"] = isHead
+                ? new OpenApiResponse
+                {
+                    Description = "Health check indisponível; resposta HEAD sem corpo e sem detalhes internos."
+                }
+                : JsonResponse("Health check indisponível; detalhes internos não são expostos.");
+        }
+
+        return new OpenApiOperation
+        {
+            Tags = new HashSet<OpenApiTagReference> { new("Health") },
+            Summary = summary,
+            Description = description,
+            Security = [],
+            Responses = responses
         };
     }
 
