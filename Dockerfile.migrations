@@ -1,0 +1,30 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble
+ARG APP_UID=1654
+
+ENV HOME=/home/app \
+    DOTNET_CLI_HOME=/home/app/.dotnet \
+    NUGET_PACKAGES=/home/app/.nuget/packages
+WORKDIR /workspace
+
+USER root
+RUN mkdir -p /home/app/.dotnet /home/app/.nuget \
+    && chown -R ${APP_UID}:${APP_UID} /home/app /workspace
+USER ${APP_UID}
+
+COPY --chown=${APP_UID}:${APP_UID} global.json Directory.Build.props Directory.Packages.props ./
+COPY --chown=${APP_UID}:${APP_UID} .config/dotnet-tools.json .config/
+COPY --chown=${APP_UID}:${APP_UID} src/FiscalDocuments.Domain/FiscalDocuments.Domain.csproj src/FiscalDocuments.Domain/
+COPY --chown=${APP_UID}:${APP_UID} src/FiscalDocuments.Application/FiscalDocuments.Application.csproj src/FiscalDocuments.Application/
+COPY --chown=${APP_UID}:${APP_UID} src/FiscalDocuments.Infrastructure/FiscalDocuments.Infrastructure.csproj src/FiscalDocuments.Infrastructure/
+RUN dotnet tool restore --tool-manifest .config/dotnet-tools.json \
+    && dotnet restore src/FiscalDocuments.Infrastructure/FiscalDocuments.Infrastructure.csproj
+
+COPY --chown=${APP_UID}:${APP_UID} src/FiscalDocuments.Domain/ src/FiscalDocuments.Domain/
+COPY --chown=${APP_UID}:${APP_UID} src/FiscalDocuments.Application/ src/FiscalDocuments.Application/
+COPY --chown=${APP_UID}:${APP_UID} src/FiscalDocuments.Infrastructure/ src/FiscalDocuments.Infrastructure/
+RUN dotnet build src/FiscalDocuments.Infrastructure/FiscalDocuments.Infrastructure.csproj \
+    --configuration Release \
+    --no-restore \
+    -p:UseAppHost=false
+
+ENTRYPOINT ["dotnet", "tool", "run", "dotnet-ef", "--", "database", "update", "--no-build", "--configuration", "Release", "--project", "src/FiscalDocuments.Infrastructure/FiscalDocuments.Infrastructure.csproj", "--startup-project", "src/FiscalDocuments.Infrastructure/FiscalDocuments.Infrastructure.csproj"]

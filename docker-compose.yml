@@ -1,3 +1,5 @@
+name: ${COMPOSE_PROJECT_NAME:-fiscaldocuments-demo}
+
 services:
   postgres:
     image: postgres:17.12-bookworm
@@ -35,6 +37,63 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
+
+  migrations:
+    image: fiscaldocuments-migrations:${COMPOSE_PROJECT_NAME:-fiscaldocuments-demo}
+    build:
+      context: .
+      dockerfile: Dockerfile.migrations
+    restart: "no"
+    environment:
+      ConnectionStrings__FiscalDocuments: "Host=postgres;Port=5432;Database=${POSTGRES_DB:?Defina POSTGRES_DB no arquivo .env};Username=${POSTGRES_USER:?Defina POSTGRES_USER no arquivo .env};Password=${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: fiscaldocuments-api:${COMPOSE_PROJECT_NAME:-fiscaldocuments-demo}
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__FiscalDocuments: "Host=postgres;Port=5432;Database=${POSTGRES_DB:?Defina POSTGRES_DB no arquivo .env};Username=${POSTGRES_USER:?Defina POSTGRES_USER no arquivo .env};Password=${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}"
+      ApiKeyAuthentication__OperationalKey: ${API_KEY_OPERATIONAL:-}
+      ApiKeyAuthentication__AdministrativeKey: ${API_KEY_ADMINISTRATIVE:-}
+    ports:
+      - "127.0.0.1:${API_PORT:-5112}:8080"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "dotnet", "FiscalDocuments.Api.dll", "--container-healthcheck"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  worker:
+    image: fiscaldocuments-worker:${COMPOSE_PROJECT_NAME:-fiscaldocuments-demo}
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    environment:
+      ConnectionStrings__FiscalDocuments: "Host=postgres;Port=5432;Database=${POSTGRES_DB:?Defina POSTGRES_DB no arquivo .env};Username=${POSTGRES_USER:?Defina POSTGRES_USER no arquivo .env};Password=${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no arquivo .env}"
+      OutboxDispatcher__Enabled: "true"
+      FiscalDocumentConsumer__Enabled: "true"
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__VirtualHost: ${RABBITMQ_VHOST:?Defina RABBITMQ_VHOST no arquivo .env}
+      RabbitMq__UserName: ${RABBITMQ_USER:?Defina RABBITMQ_USER no arquivo .env}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?Defina RABBITMQ_PASSWORD no arquivo .env}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
 
 volumes:
   postgres_data:

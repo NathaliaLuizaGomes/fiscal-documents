@@ -17,7 +17,45 @@ As versões de SDK e os manifests das imagens foram verificados, mas a execuçã
 - **PostgreSQL 17**: banco relacional para os dados do projeto. Oferece transações, restrições de integridade e índices adequados para consultas e dados estruturados, além de integração madura com o ecossistema .NET.
 - **RabbitMQ 4.x com Management Plugin**: broker para publicação confiável, despacho da Outbox e consumo idempotente; a API grava eventos na Outbox sem depender da disponibilidade imediata do broker.
 
-As imagens oficiais selecionadas são `postgres:17.12-bookworm` e `rabbitmq:4.4.2-management-alpine`. Os manifests dessas tags incluem `linux/amd64` e `linux/arm64/v8`; o Compose não fixa uma arquitetura. Essa compatibilidade foi confirmada pela inspeção dos manifests do registry em 2026-12-21. Isso não equivale a uma execução testada em cada plataforma.
+As imagens oficiais selecionadas são `postgres:17.12-bookworm`, `rabbitmq:4.4.2-management-alpine`, `mcr.microsoft.com/dotnet/sdk:10.0.405-noble`, `mcr.microsoft.com/dotnet/aspnet:10.0.16-noble` e `mcr.microsoft.com/dotnet/runtime:10.0.16-noble`. Os manifests consultados em 2026-12-23 incluem `linux/amd64` e variantes ARM64 (`linux/arm64` ou `linux/arm64/v8`, conforme a imagem); o Compose não fixa uma arquitetura. As imagens locais de API, Worker e migrations usam tags explícitas derivadas do projeto Compose, não `latest`. O build e o fluxo completo de Compose foram executados em macOS ARM64 (`linux/arm64`). Isso não comprova execução em Linux AMD64 ou Windows.
+
+## Quick Start com Docker Compose
+
+Este Compose é destinado a desenvolvimento e avaliação local, não a produção. Não exige SDK .NET, PostgreSQL, RabbitMQ ou Node.js instalados no host. Docker Engine e Docker Compose são necessários.
+
+1. Clone o repositório, copie `.env.example` para `.env` sem sobrescrever um arquivo existente e substitua todos os placeholders. Gere separadamente as duas API Keys e as senhas PostgreSQL/RabbitMQ; use valores Base64 gerados criptograficamente, sem reutilização. As API Keys devem ser Base64 canônico de 32 bytes. Os comandos portáveis estão em [API Key e autorização](#api-key-e-autorização). O arquivo `.env` é local, ignorado pelo Git, e não deve ser compartilhado.
+2. Na raiz do repositório, valide e inicie a composição:
+
+   ```text
+   docker compose config --quiet
+   docker compose up --build
+   ```
+
+   PostgreSQL e RabbitMQ precisam ficar saudáveis; o serviço one-shot `migrations` aplica somente migrations pendentes e encerra com código zero. API e Worker aguardam esse sucesso. O Worker também aguarda o RabbitMQ saudável. A API não depende do RabbitMQ e pode receber documentos mesmo quando o broker estiver indisponível. Migrations não são aplicadas automaticamente pelo startup da API ou do Worker.
+3. Em outro terminal, confirme os serviços e health checks:
+
+   ```text
+   docker compose ps
+   ```
+
+   Acesse a interface em `http://127.0.0.1:5112/`, o Swagger em `http://127.0.0.1:5112/swagger` e os health checks em `/health/live` e `/health/ready`. A readiness verifica PostgreSQL e schema, não o RabbitMQ. A interface e Swagger ficam disponíveis porque o Compose local usa `Development`; continuam indisponíveis em `Production`.
+4. Envie um exemplo XML sintético usando a API Key operacional definida localmente:
+
+   ```bash
+   curl --fail-with-body -X POST 'http://127.0.0.1:5112/api/v1/fiscal-documents' \
+     -H 'X-Api-Key: <operational-api-key>' \
+     -F 'file=@samples/xml/nfe/nfe.xml;type=application/xml'
+   ```
+
+   Para CTe e NFS-e, use respectivamente `samples/xml/cte/cte.xml` e `samples/xml/nfse/nfse-nacional.xml`. A resposta inclui o ID para consulta por `GET /api/v1/fiscal-documents/{id}`. O resumo é assíncrono; após alguns instantes, verifique `fiscal_document_summaries` no PostgreSQL ou acompanhe `docker compose logs -f worker`.
+
+O RabbitMQ Management fica em `http://127.0.0.1:15672` com as credenciais de `.env`. Para DBeaver, conecte ao PostgreSQL em `127.0.0.1:5432` usando database, usuário e senha de `.env`. O projeto Compose usa por padrão o nome isolado `fiscaldocuments-demo`, configurável por `COMPOSE_PROJECT_NAME`, para separar sua rede e volumes do nome da pasta do repositório e de composições de desenvolvimento existentes. Para executar cópias simultâneas, use nomes de projeto diferentes. As portas padrão permanecem configuráveis por `API_PORT`, `POSTGRES_PORT`, `RABBITMQ_AMQP_PORT` e `RABBITMQ_MANAGEMENT_PORT`; todas são publicadas somente em loopback.
+
+Para inspecionar logs, use `docker compose logs --tail=100 api worker migrations`. O encerramento preservando dados é `docker compose stop` ou `docker compose down`; ambos mantêm os volumes nomeados. `docker compose down -v` remove esses volumes e destrói os dados persistidos. Não use essa opção se quiser preservar documentos, Inbox, Outbox ou estado do RabbitMQ. Reexecutar migrations é seguro: `docker compose run --rm migrations`.
+
+**Troubleshooting:** se API ou Worker não iniciarem, confira `docker compose ps -a` e `docker compose logs migrations`; dependentes não iniciam quando migrations falha. Se `/health/ready` estiver indisponível, confirme que PostgreSQL está saudável e que migrations terminou. Se a API funcionar mas o processamento não avançar, verifique a saúde do RabbitMQ e os logs do Worker. Portas ocupadas podem ser alteradas no `.env`; não encerre outros processos para liberá-las.
+
+As credenciais e variáveis de ambiente de containers podem ser acessadas por operadores com privilégios sobre o Docker. `.env` e Compose não são um secret manager. Para produção, use gestão de segredos, TLS, rede, autorização, backup e controles operacionais apropriados.
 
 ## Arquitetura e fluxo de processamento
 
@@ -27,7 +65,7 @@ Fluxo principal: `HTTP → Application → PostgreSQL + Transactional Outbox →
 
 O resumo representa o XML original e não é alterado por correções administrativas. Atualizações usam concorrência otimista com ETag/`If-Match`; exclusão remove o documento, conteúdo associado e eventos ainda pendentes, sem revogar mensagens já publicadas. O Dispatcher e o Consumer são opt-in no Worker; a API não executa o Dispatcher.
 
-## Configuração e execução local
+## Configuração e execução local sem Docker Compose para a aplicação
 
 Crie `.env` a partir do exemplo somente se o arquivo ainda não existir.
 
@@ -45,7 +83,7 @@ if (-not (Test-Path -LiteralPath .env)) {
 }
 ```
 
-Se `.env` já existir, não o sobrescreva. Edite-o localmente e substitua os placeholders por senhas fortes, aleatórias e diferentes, por exemplo, geradas por um gerenciador de senhas. O arquivo contém credenciais locais e não deve ser versionado.
+Se `.env` já existir, não o sobrescreva. Edite-o localmente e substitua os placeholders por credenciais fortes, aleatórias e diferentes. Para as senhas PostgreSQL/RabbitMQ do Compose, prefira Base64 gerado criptograficamente, sem `;` (delimitador da connection string interpolada). O arquivo contém credenciais locais e não deve ser versionado.
 
 ## API REST — ingestão, consultas e administração (Fases 6A–6D)
 
@@ -93,7 +131,7 @@ openssl rand -base64 32
 [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 ```
 
-Defina os valores no ambiente ou em um secret manager; a aplicação não fornece chaves padrão e falha no startup se uma chave estiver ausente, inválida ou duplicada. Não coloque chaves reais em `.env`, `appsettings*.json`, linha de comando, repositório, query string ou cookies.
+Execute o gerador separadamente para cada API Key e senha. Defina os valores no ambiente ou em um secret manager; a aplicação não fornece chaves padrão e falha no startup se uma chave estiver ausente, inválida ou duplicada. Não coloque chaves reais em `.env.example`, `appsettings*.json`, linha de comando, repositório, query string ou cookies. No fluxo Compose local, os valores podem ficar no `.env` não versionado; em outros ambientes, forneça-os por configuração protegida ou um secret manager.
 
 Esta versão aceita uma chave por perfil; a rotação requer atualizar a configuração externa e reiniciar/reimplantar o serviço. Não há sobreposição temporária de chaves nem revogação individual por operador.
 
@@ -256,7 +294,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' '<base-url>/api/v1/fiscal-documents/<d
 
 O primeiro POST retorna `201` e `Location`; o reenvio idêntico retorna `200` com o mesmo ID. Copie o ID e ETag da resposta GET para o PUT e o ETag novo da resposta atualizada para o DELETE. O último comando deve imprimir `404`. As chaves operacionais bastam para ingestão/leitura; PUT e DELETE exigem a chave administrativa. Os dois health checks são anônimos. A sequência equivalente foi executada por `curl` com credenciais temporárias em Kestrel e PostgreSQL descartáveis; os comandos deste bloco, com placeholders locais, não foram executados literalmente. Os testes `HttpClient` e end-to-end complementam essa execução.
 
-### Quick Start: migrations locais
+### Migrations manuais pela .NET CLI
 
 Depois de configurar o `.env`, confirme que o PostgreSQL local é o destino pretendido. Inicie somente o serviço necessário e aplique as migrations pendentes:
 
@@ -280,11 +318,11 @@ Valide e inicie a infraestrutura (os comandos são iguais no Bash e no PowerShel
 
 ```text
 docker compose config --quiet
-docker compose up -d
-docker compose ps
+docker compose up -d postgres rabbitmq
+docker compose ps postgres rabbitmq
 ```
 
-As portas externas são configuráveis no `.env`: `POSTGRES_PORT` (padrão `5432`), `RABBITMQ_AMQP_PORT` (padrão `5672`) e `RABBITMQ_MANAGEMENT_PORT` (padrão `15672`). Se houver conflito, altere somente a variável correspondente; as portas dos containers permanecem internas e os serviços são publicados em `127.0.0.1`. Não interrompa processos de outros projetos para liberar portas. A interface de administração usa `http://127.0.0.1:<RABBITMQ_MANAGEMENT_PORT>` e as credenciais definidas localmente em `.env`.
+As portas externas são configuráveis no `.env`: `API_PORT` (padrão `5112`), `POSTGRES_PORT` (padrão `5432`), `RABBITMQ_AMQP_PORT` (padrão `5672`) e `RABBITMQ_MANAGEMENT_PORT` (padrão `15672`). Se houver conflito, altere somente a variável correspondente; as portas dos containers permanecem internas e os serviços são publicados em `127.0.0.1`. Não interrompa processos de outros projetos para liberar portas. A interface de administração usa `http://127.0.0.1:<RABBITMQ_MANAGEMENT_PORT>` e as credenciais definidas localmente em `.env`.
 
 ## Compilação, testes e execução pela .NET CLI
 
@@ -398,8 +436,8 @@ A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks Po
 
 Na Fase 6F, 12 testes NUnit com Kestrel real passaram, incluindo limites HTTP, fluxo integrado NFe/CTe/NFS-e, idempotência concorrente, independência da ingestão em relação ao RabbitMQ, recuperação do outbox, fluxo administrativo e segurança. A sequência equivalente aos exemplos do README também foi executada por `curl` contra hosts e containers descartáveis. O relatório desta fase registra limites observados e cenários não comprovados. A Fase 6F foi revisada, aprovada e consolidada em `d2d0482`.
 
-- **7 — Demo UI:** interface visual de ingestão implementada e aguardando revisão antes da consolidação.
-- **8 — Docker Compose completo:** serviço dedicado de migrations, coordenação de API/Worker com migrations e health checks de infraestrutura, Quick Start com `docker compose up --build` e validação do script PowerShell.
+- **7 — Demo UI:** interface visual de ingestão revisada, aprovada e consolidada.
+- **8 — Docker Compose completo:** serviço dedicado de migrations, coordenação de API/Worker com migrations, health checks e Quick Start implementados; aguardando revisão da desenvolvedora antes da consolidação.
 - **9 — Testes de carga:** ingestão e consultas com métricas medidas e reproduzíveis; ainda sem benchmarks executados.
 - **9.1 — Homologação manual:** gate obrigatório da desenvolvedora para interface, Swagger, Compose, fluxos fiscais, persistência, Outbox/Inbox, RabbitMQ, logs e README; ainda não iniciada.
 - **10 — Entrega:** somente após aprovação manual explícita da Fase 9.1, validar clone limpo, documentação final e revisão da entrega.
@@ -430,4 +468,6 @@ Os perfis suportados, erros e essa aproximação temporal estão descritos no Sw
 
 ## Segurança e produção
 
-Esta configuração de infraestrutura é destinada exclusivamente ao desenvolvimento local: credenciais de PostgreSQL/RabbitMQ são carregadas do `.env`, portas são vinculadas ao loopback e volumes locais preservam dados entre execuções. As API Keys são sempre fornecidas por configuração externa e não devem ser colocadas no `.env` versionado ou em arquivos de aplicação. Isso não substitui controles de produção. Um ambiente produtivo requer, entre outros aspectos, gestão segura de segredos, rede e TLS apropriados, controle de acesso, backups testados, monitoramento, política de atualização e planejamento de alta disponibilidade.
+Esta configuração de infraestrutura é destinada exclusivamente ao desenvolvimento local: credenciais de PostgreSQL/RabbitMQ e API Keys são carregadas do `.env` não versionado, portas são vinculadas ao loopback e volumes locais preservam dados entre execuções. Operadores com privilégios sobre Docker podem acessar variáveis e credenciais dos containers; `.env` e Compose não são um secret manager. A API e o Swagger usam `Development`; o transporte RabbitMQ não usa TLS. Isso não substitui controles de produção. Um ambiente produtivo requer, entre outros aspectos, gestão segura de segredos, rede e TLS apropriados, controle de acesso, backups testados, monitoramento, política de atualização e planejamento de alta disponibilidade.
+
+Na validação Compose de 2026-12-23, o Worker registrou a ausência da biblioteca nativa opcional `libgssapi_krb5.so.2` do runtime .NET Noble ao abrir conexão PostgreSQL; as conexões, publicação e consumo foram concluídos normalmente. RabbitMQ `4.4.2-management-alpine` também registrou aviso de depreciação do recurso `management_metrics_collection`. As versões e dependências não foram alteradas nesta fase; esses avisos não foram tratados como prova de falha de processamento.

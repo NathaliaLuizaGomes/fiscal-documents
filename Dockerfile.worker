@@ -1,0 +1,23 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble AS build
+WORKDIR /src
+
+COPY global.json Directory.Build.props Directory.Packages.props ./
+COPY src/FiscalDocuments.Domain/FiscalDocuments.Domain.csproj src/FiscalDocuments.Domain/
+COPY src/FiscalDocuments.Application/FiscalDocuments.Application.csproj src/FiscalDocuments.Application/
+COPY src/FiscalDocuments.Infrastructure/FiscalDocuments.Infrastructure.csproj src/FiscalDocuments.Infrastructure/
+COPY src/FiscalDocuments.Worker/FiscalDocuments.Worker.csproj src/FiscalDocuments.Worker/
+RUN dotnet restore src/FiscalDocuments.Worker/FiscalDocuments.Worker.csproj
+
+COPY src/ src/
+RUN dotnet publish src/FiscalDocuments.Worker/FiscalDocuments.Worker.csproj \
+    --configuration Release \
+    --no-restore \
+    --output /app/publish \
+    -p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/runtime:10.0.16-noble AS final
+ARG APP_UID=1654
+WORKDIR /app
+COPY --from=build /app/publish/ ./
+USER ${APP_UID}
+ENTRYPOINT ["dotnet", "FiscalDocuments.Worker.dll"]
