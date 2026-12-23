@@ -1,8 +1,14 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using FiscalDocuments.Api.Errors;
 using FiscalDocuments.Api.Security;
 using FiscalDocuments.Api.Uploads;
 using FiscalDocuments.Application.Common.Errors;
+using FiscalDocuments.Application.Documents;
+using FiscalDocuments.Application.Documents.GetById;
 using FiscalDocuments.Application.Documents.Ingest;
+using FiscalDocuments.Application.Documents.List;
+using FiscalDocuments.Domain.Enums;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
@@ -14,10 +20,15 @@ namespace FiscalDocuments.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/fiscal-documents")]
-public sealed class FiscalDocumentsController(ISender sender) : ControllerBase
+public sealed class FiscalDocumentsController(ISender sender, LinkGenerator linkGenerator) : ControllerBase
 {
     private const string MultipartFormData = "multipart/form-data";
     private const string FileFieldName = "file";
+    private const string DetailsRouteName = "GetFiscalDocumentById";
+    private const string Iso8601OffsetPattern =
+        @"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,7})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})\z";
+    private static readonly Regex Iso8601OffsetRegex =
+        new(Iso8601OffsetPattern, RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     [HttpPost(Name = "IngestFiscalDocument")]
     [Authorize(Policy = ApiKeyAuthenticationDefaults.IngestPermission)]
@@ -126,7 +137,8 @@ public sealed class FiscalDocumentsController(ISender sender) : ControllerBase
             return result.Value.Status switch
             {
                 IngestStatus.Created => Created(
-                    $"/api/v1/fiscal-documents/{result.Value.DocumentId:D}",
+                    linkGenerator.GetPathByName(HttpContext, DetailsRouteName, new { id = result.Value.DocumentId })
+                    ?? throw new InvalidOperationException("The document details route could not be generated."),
                     response),
                 IngestStatus.AlreadyExists => Ok(response),
                 _ => throw new InvalidOperationException("The ingestion result has an unknown status.")
@@ -158,6 +170,92 @@ public sealed class FiscalDocumentsController(ISender sender) : ControllerBase
         {
             return InvalidMultipartProblem();
         }
+    }
+
+    [HttpGet(Name = "ListFiscalDocuments")]
+    [Authorize(Policy = ApiKeyAuthenticationDefaults.OperationalPermission)]
+    [ProducesResponseType(typeof(FiscalDocumentListResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> List(
+        CancellationToken cancellationToken,
+        [FromQuery(Name = "pageNumber")] int pageNumber = 1,
+        [FromQuery(Name = "pageSize")] int pageSize = 20,
+        [FromQuery(Name = "issuedFrom")] string? issuedFrom = null,
+        [FromQuery(Name = "issuedBefore")] string? issuedBefore = null,
+        [FromQuery(Name = "taxId")] string? taxId = null,
+        [FromQuery(Name = "stateCode")] string? stateCode = null,
+        [FromQuery(Name = "type")] string? type = null)
+    {
+        if (Request.Query.TryGetValue("type", out var typeValues) && typeValues.Count != 1)
+        {
+            return ApplicationProblem(ApplicationError.InvalidInput);
+        }
+
+        if (!TryParseIssuedAt(issuedFrom, out var parsedIssuedFrom)
+            || !TryParseIssuedAt(issuedBefore, out var parsedIssuedBefore)
+            || !TryParseDocumentType(type, out var documentType))
+        {
+            return ApplicationProblem(ApplicationError.InvalidInput);
+        }
+
+        var result = await sender.Send(
+            new ListFiscalDocumentsQuery(
+                pageNumber,
+                pageSize,
+                parsedIssuedFrom,
+                parsedIssuedBefore,
+                taxId,
+                stateCode,
+                documentType),
+            cancellationToken);
+
+        if (!result.IsSuccess)
+        {
+            return ApplicationProblem(result.Error
+                ?? throw new InvalidOperationException("The list result has no error code."));
+        }
+
+        SetNoStore();
+        var page = result.Value;
+        var response = new FiscalDocumentListResponse(
+            page.Items.Select(MapListItem).ToArray(),
+            page.TotalCount,
+            page.PageNumber,
+            page.PageSize,
+            page.TotalPages);
+        return Ok(response);
+    }
+
+    [HttpGet("{id}", Name = DetailsRouteName)]
+    [Authorize(Policy = ApiKeyAuthenticationDefaults.OperationalPermission)]
+    [ProducesResponseType(typeof(FiscalDocumentDetailsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> GetById(string id, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParseExact(id, "D", out var documentId))
+        {
+            return ApplicationProblem(ApplicationError.InvalidInput);
+        }
+
+        var result = await sender.Send(new GetFiscalDocumentByIdQuery(documentId), cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return ApplicationProblem(result.Error
+                ?? throw new InvalidOperationException("The document lookup result has no error code."));
+        }
+
+        var details = result.Value;
+        var entityTag = CreateEntityTag(details.Version);
+        SetNoStore();
+        Response.Headers[HeaderNames.ETag] = entityTag;
+        return Ok(MapDetails(details));
     }
 
     private void ConfigureRequestBodyLimit()
@@ -234,6 +332,81 @@ public sealed class FiscalDocumentsController(ISender sender) : ControllerBase
             && string.Equals(name, FileFieldName, StringComparison.Ordinal)
             && (!string.IsNullOrEmpty(filename) || !string.IsNullOrEmpty(filenameStar));
     }
+
+    private static bool TryParseIssuedAt(string? value, out DateTimeOffset? issuedAt)
+    {
+        issuedAt = null;
+        if (value is null)
+        {
+            return true;
+        }
+
+        if (!Iso8601OffsetRegex.IsMatch(value)
+            || !DateTimeOffset.TryParse(
+                value,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var parsed))
+        {
+            return false;
+        }
+
+        issuedAt = parsed;
+        return true;
+    }
+
+    private static bool TryParseDocumentType(string? value, out FiscalDocumentType? documentType)
+    {
+        documentType = value?.ToUpperInvariant() switch
+        {
+            "NFE" => FiscalDocumentType.NFe,
+            "CTE" => FiscalDocumentType.CTe,
+            "NFSE" => FiscalDocumentType.NFSe,
+            null => null,
+            _ => (FiscalDocumentType?)null
+        };
+        return value is null || documentType is not null;
+    }
+
+    private static FiscalDocumentListItemResponse MapListItem(FiscalDocumentListItem item) =>
+        new(item.Id, PublicTypeName(item.Type), item.StateCode, item.IssuedAt, item.TotalAmount);
+
+    private static FiscalDocumentDetailsResponse MapDetails(FiscalDocumentDetails details) =>
+        new(
+            details.Id,
+            PublicTypeName(details.Type),
+            details.IssuerTaxId,
+            details.RecipientTaxId,
+            details.StateCode,
+            details.IssuedAt,
+            details.TotalAmount,
+            details.Description,
+            details.CreatedAt,
+            details.UpdatedAt);
+
+    private static string PublicTypeName(FiscalDocumentType type) =>
+        type switch
+        {
+            FiscalDocumentType.NFe => "NFe",
+            FiscalDocumentType.CTe => "CTe",
+            FiscalDocumentType.NFSe => "NFSe",
+            _ => throw new InvalidOperationException("The read store returned an unknown document type.")
+        };
+
+    private static string CreateEntityTag(string version)
+    {
+        if (!Guid.TryParseExact(version, "D", out var parsed)
+            || parsed == Guid.Empty
+            || !StringComparer.Ordinal.Equals(version, parsed.ToString("D")))
+        {
+            throw new InvalidOperationException("The read store returned an invalid concurrency version.");
+        }
+
+        return $"\"{version}\"";
+    }
+
+    private void SetNoStore() =>
+        Response.Headers[HeaderNames.CacheControl] = "no-store";
 
     private ObjectResult InvalidMultipartProblem() =>
         ProblemResult(HttpProblemDetails.ForValidation(Request.Path.Value, HttpContext.TraceIdentifier));

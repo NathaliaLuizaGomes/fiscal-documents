@@ -16,7 +16,8 @@ internal sealed class FiscalDocumentsApiFactory(
     string? operationalKey = ApiKeyAuthenticationTests.OperationalKey,
     string? administrativeKey = ApiKeyAuthenticationTests.AdministrativeKey,
     string environment = "Development",
-    bool removeIngestPermission = false)
+    bool removeIngestPermission = false,
+    bool removeReadPermission = false)
     : WebApplicationFactory<Program>
 {
     internal ConcurrentQueue<string> LogMessages { get; } = new();
@@ -46,6 +47,11 @@ internal sealed class FiscalDocumentsApiFactory(
             {
                 services.AddTransient<IClaimsTransformation, WithoutIngestPermissionClaimsTransformation>();
             }
+
+            if (removeReadPermission)
+            {
+                services.AddTransient<IClaimsTransformation, WithoutReadPermissionClaimsTransformation>();
+            }
         });
     }
 
@@ -57,6 +63,21 @@ internal sealed class FiscalDocumentsApiFactory(
                 identity.Claims.Where(claim =>
                     claim.Type != ApiKeyAuthenticationDefaults.PermissionClaim
                     || claim.Value != ApiKeyAuthenticationDefaults.IngestPermission),
+                identity.AuthenticationType,
+                identity.NameClaimType,
+                identity.RoleClaimType));
+            return Task.FromResult(new ClaimsPrincipal(identities));
+        }
+    }
+
+    internal sealed class WithoutReadPermissionClaimsTransformation : IClaimsTransformation
+    {
+        public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+        {
+            var identities = principal.Identities.Select(identity => new ClaimsIdentity(
+                identity.Claims.Where(claim =>
+                    claim.Type != ApiKeyAuthenticationDefaults.PermissionClaim
+                    || claim.Value != ApiKeyAuthenticationDefaults.OperationalPermission),
                 identity.AuthenticationType,
                 identity.NameClaimType,
                 identity.RoleClaimType));
