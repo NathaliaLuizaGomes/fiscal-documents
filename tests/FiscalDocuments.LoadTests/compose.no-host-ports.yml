@@ -1,0 +1,9 @@
+services:
+  api:
+    ports: !reset []
+
+  postgres:
+    ports: !reset []
+
+  rabbitmq:
+    ports: !reset []

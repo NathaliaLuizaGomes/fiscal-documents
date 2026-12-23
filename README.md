@@ -437,14 +437,14 @@ A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks Po
 Na Fase 6F, 12 testes NUnit com Kestrel real passaram, incluindo limites HTTP, fluxo integrado NFe/CTe/NFS-e, idempotência concorrente, independência da ingestão em relação ao RabbitMQ, recuperação do outbox, fluxo administrativo e segurança. A sequência equivalente aos exemplos do README também foi executada por `curl` contra hosts e containers descartáveis. O relatório desta fase registra limites observados e cenários não comprovados. A Fase 6F foi revisada, aprovada e consolidada em `d2d0482`.
 
 - **7 — Demo UI:** interface visual de ingestão revisada, aprovada e consolidada.
-- **8 — Docker Compose completo:** serviço dedicado de migrations, coordenação de API/Worker com migrations, health checks e Quick Start implementados; aguardando revisão da desenvolvedora antes da consolidação.
-- **9 — Testes de carga:** ingestão e consultas com métricas medidas e reproduzíveis; ainda sem benchmarks executados.
+- **8 — Docker Compose completo:** serviço dedicado de migrations, coordenação de API/Worker com migrations, health checks e Quick Start aprovados e consolidados.
+- **9 — Testes de carga:** requisito opcional atendido com harness k6 e execução real dos cenários de ingestão e consultas. **GO técnico com ressalva de performance**, aprovado pela desenvolvedora: uma repetição moderada de consulta individual apresentou alta variabilidade, cuja causa permanece indeterminada. A ressalva não foi investigada nem corrigida; detalhes no [relatório de performance](docs/performance/load-test-report.md).
 - **9.1 — Homologação manual:** gate obrigatório da desenvolvedora para interface, Swagger, Compose, fluxos fiscais, persistência, Outbox/Inbox, RabbitMQ, logs e README; ainda não iniciada.
 - **10 — Entrega:** somente após aprovação manual explícita da Fase 9.1, validar clone limpo, documentação final e revisão da entrega.
 
-### Roadmap de testes de carga
+### Testes de carga (opcionais)
 
-Os testes de arquitetura NUnit já estão implementados; ainda não há benchmarks ou resultados de performance. Após validar a integração completa dos hosts, planejar testes de carga opcionais e executados sob demanda, separados da suíte convencional. NBomber é candidato, sujeito à avaliação de versão, licença e compatibilidade; k6 permanece uma alternativa. Cobrir ingestão, consultas por identificador, paginação e filtros, carga mista, ingestão concorrente de documentos distintos e duplicados, processamento assíncrono e recuperação de backlog. Registrar throughput, latências P50/P95/P99, taxa de erros e características reproduzíveis do ambiente; avaliar planos de execução PostgreSQL quando pertinente. Não fabrique métricas nem declare resultados sem execução real.
+Os cenários k6 são executados sob demanda, isolados da suíte NUnit, com Compose e dados sintéticos descartáveis. Consulte [instruções, limites e limpeza](tests/FiscalDocuments.LoadTests/README.md) e o [relatório medido](docs/performance/load-test-report.md). Os resultados são locais e não constituem garantia de desempenho em produção. A Fase 9.1 — homologação manual pela desenvolvedora — é a próxima etapa e ainda não foi iniciada.
 
 ## Processamento XML
 
