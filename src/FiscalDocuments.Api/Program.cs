@@ -1,3 +1,4 @@
+using FiscalDocuments.Api;
 using FiscalDocuments.Api.Controllers;
 using FiscalDocuments.Api.Errors;
 using FiscalDocuments.Api.Health;
@@ -51,8 +52,12 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "Fiscal Documents API",
         Version = "v1",
-        Description = "REST API for Brazilian fiscal documents."
+        Description =
+            "API REST para ingestão, consulta e correção administrativa de documentos fiscais brasileiros. " +
+            "O resumo é processado de forma assíncrona a partir do XML original."
     });
+    options.OrderActionsBy(description =>
+        $"{description.RelativePath}_{description.HttpMethod}");
     options.AddSecurityDefinition(ApiKeyAuthenticationDefaults.Scheme, new OpenApiSecurityScheme
     {
         Type = SecuritySchemeType.ApiKey,
@@ -67,6 +72,8 @@ builder.Services.AddSwaggerGen(options =>
     options.OperationFilter<FiscalDocumentIngestionOperationFilter>();
     options.OperationFilter<FiscalDocumentQueryOperationFilter>();
     options.OperationFilter<FiscalDocumentAdministrativeOperationFilter>();
+    options.SchemaFilter<FiscalDocumentSchemaFilter>();
+    options.DocumentFilter<FiscalDocumentsHealthDocumentFilter>();
 });
 
 var app = builder.Build();

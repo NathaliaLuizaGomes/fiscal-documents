@@ -26,12 +26,16 @@ public sealed class FiscalDocumentAdministrativeOperationFilter : IOperationFilt
 
     private static void DescribeUpdate(OpenApiOperation operation, OperationFilterContext context)
     {
+        operation.Tags ??= new HashSet<OpenApiTagReference>();
+        operation.Tags.Clear();
+        operation.Tags.Add(new OpenApiTagReference("Fiscal Documents"));
         operation.Summary = "Atualiza os dados cadastrais de um documento fiscal.";
         operation.Description =
-            "Operação administrativa destinada ao suporte interno para correção de dados cadastrais, " +
-            "preservando o documento fiscal original. Exige autenticação por API Key administrativa e " +
-            "a policy `FiscalDocuments.Write`, aplicada pelo servidor. Não é uma retificação fiscal " +
-            "oficial, cancelamento, substituição de XML ou alteração de assinatura. " +
+            "Operação administrativa destinada ao suporte interno para corrigir dados administrativos " +
+            "do documento fiscal, preservando o XML fiscal original. Não constitui retificação fiscal oficial. " +
+            "Exige autenticação por API Key administrativa e " +
+            "a policy `FiscalDocuments.Write`, aplicada pelo servidor. Não é cancelamento, " +
+            "substituição de XML ou alteração de assinatura. " +
             "É uma substituição completa: todas as propriedades do corpo devem estar presentes; " +
             "`recipientTaxId`, `stateCode`, `totalAmount` e `description` aceitam `null` explícito " +
             "para remover o valor. Propriedades desconhecidas são rejeitadas. Campos editáveis: " +
@@ -41,9 +45,13 @@ public sealed class FiscalDocumentAdministrativeOperationFilter : IOperationFilt
             "O ator é obtido exclusivamente da identidade autenticada configurada no servidor; " +
             "a API Key compartilhada identifica um perfil/cliente, não uma pessoa. " +
             "Envie um único ETag forte obtido no GET individual em `If-Match`. Ausência retorna 428; " +
-            "sintaxe inválida, wildcard ou lista de tags não suportada retorna 400; tag fraca ou versão " +
-            "desatualizada retorna 412. A comparação final é atômica na persistência. " +
+            "sintaxe inválida, wildcard ou lista de tags não suportada retorna 400; wildcard e listas " +
+            "são formas válidas do protocolo HTTP, mas não são aceitas por este contrato. Tag fraca ou " +
+            "versão desatualizada retorna 412; documento inexistente retorna 404 quando UUID e precondição " +
+            "são válidos. A comparação final é atômica na persistência. " +
             "Sucesso retorna 200 com os dados cadastrais atuais, novo ETag e `Cache-Control: no-store`. " +
+            "Os erros usam Problem Details sanitizado com `code`, `traceId` e `instance`; falhas HTTP " +
+            "geradas antes do pipeline podem ter representação diferente. " +
             "Exemplo sintético: " +
             "```json\n" +
             "{\n" +
@@ -78,6 +86,20 @@ public sealed class FiscalDocumentAdministrativeOperationFilter : IOperationFilt
                 }
 
                 schema.AdditionalPropertiesAllowed = false;
+                SetPropertyType(schema, "issuerTaxId", JsonSchemaType.String, nullable: false);
+                SetPropertyType(schema, "issuedAt", JsonSchemaType.String, nullable: false);
+                SetPropertyType(schema, "recipientTaxId", JsonSchemaType.String, nullable: true);
+                SetPropertyType(schema, "stateCode", JsonSchemaType.String, nullable: true);
+                SetPropertyType(schema, "totalAmount", JsonSchemaType.Number, nullable: true);
+                SetPropertyType(schema, "description", JsonSchemaType.String, nullable: true);
+                SetPropertyType(schema, "reason", JsonSchemaType.String, nullable: false);
+                DescribeProperty(schema, "issuerTaxId", "Obrigatório e não nulo; identificador fiscal cadastral do emitente.");
+                DescribeProperty(schema, "issuedAt", "Obrigatório e não nulo; ISO 8601 com offset explícito.");
+                DescribeProperty(schema, "recipientTaxId", "Obrigatório; string para corrigir ou null para remover.");
+                DescribeProperty(schema, "stateCode", "Obrigatório; UF para corrigir ou null para remover.");
+                DescribeProperty(schema, "totalAmount", "Obrigatório; decimal para corrigir ou null para remover.");
+                DescribeProperty(schema, "description", "Obrigatório; texto para corrigir ou null para remover.");
+                DescribeProperty(schema, "reason", "Obrigatório e não nulo; justificativa persistida na auditoria.");
             }
         }
 
@@ -87,10 +109,22 @@ public sealed class FiscalDocumentAdministrativeOperationFilter : IOperationFilt
         AddResponseHeader(operation, "400", "Cache-Control", "no-store.");
         AddResponseHeader(operation, "412", "Cache-Control", "no-store.");
         AddResponseHeader(operation, "428", "Cache-Control", "no-store.");
+        SetResponseDescription(operation, "200", "Dados administrativos atualizados; retorna novo ETag e Cache-Control: no-store.");
+        SetResponseDescription(operation, "400", "UUID, corpo JSON ou If-Match inválido; wildcard e listas não são suportados.");
+        SetResponseDescription(operation, "401", "API Key ausente ou inválida.");
+        SetResponseDescription(operation, "403", "Identidade autenticada sem a policy FiscalDocuments.Write.");
+        SetResponseDescription(operation, "404", "Documento inexistente para UUID e precondição válidos.");
+        SetResponseDescription(operation, "412", "ETag fraco ou versão desatualizada.");
+        SetResponseDescription(operation, "415", "Content-Type diferente de application/json.");
+        SetResponseDescription(operation, "428", "Header If-Match ausente.");
+        SetResponseDescription(operation, "500", "Falha inesperada, incluindo TimestampNotIncreasing; sem Retry-After.");
     }
 
     private static void DescribeDelete(OpenApiOperation operation)
     {
+        operation.Tags ??= new HashSet<OpenApiTagReference>();
+        operation.Tags.Clear();
+        operation.Tags.Add(new OpenApiTagReference("Fiscal Documents"));
         operation.Summary = "Exclui um documento fiscal.";
         operation.Description =
             "Exige API Key administrativa e a policy `FiscalDocuments.Write`, aplicada pelo servidor, " +
@@ -103,13 +137,22 @@ public sealed class FiscalDocumentAdministrativeOperationFilter : IOperationFilt
             "e cópias externas não são revogados. O consumidor trata eventos tardios para documentos " +
             "ausentes como terminais. Não há registro de auditoria durável específico para DELETE. " +
             "Sucesso retorna 204 sem corpo; chamadas repetidas podem retornar 404. Respostas incluem " +
-            "`Cache-Control: no-store`.";
+            "`Cache-Control: no-store`. Erros usam Problem Details sanitizado com `code`, `traceId` e " +
+            "`instance`, sem garantir formato uniforme para rejeições geradas diretamente pelo servidor.";
 
         AddIfMatchParameter(operation);
         AddResponseHeader(operation, "204", "Cache-Control", "no-store.");
         AddResponseHeader(operation, "400", "Cache-Control", "no-store.");
         AddResponseHeader(operation, "412", "Cache-Control", "no-store.");
         AddResponseHeader(operation, "428", "Cache-Control", "no-store.");
+        SetResponseDescription(operation, "204", "Documento excluído sem corpo.");
+        SetResponseDescription(operation, "400", "UUID ou If-Match inválido; wildcard e listas não são suportados.");
+        SetResponseDescription(operation, "401", "API Key ausente ou inválida.");
+        SetResponseDescription(operation, "403", "Identidade autenticada sem a policy FiscalDocuments.Write.");
+        SetResponseDescription(operation, "404", "Documento inexistente para UUID e precondição válidos.");
+        SetResponseDescription(operation, "412", "ETag fraco ou versão desatualizada.");
+        SetResponseDescription(operation, "428", "Header If-Match ausente.");
+        SetResponseDescription(operation, "500", "Falha inesperada; Problem Details não revela detalhes internos.");
     }
 
     private static void AddIfMatchParameter(OpenApiOperation operation)
@@ -125,6 +168,40 @@ public sealed class FiscalDocumentAdministrativeOperationFilter : IOperationFilt
                 "suportados e retornam 400; tag fraca ou versão desatualizada retorna 412.",
             Schema = new OpenApiSchema { Type = JsonSchemaType.String }
         });
+    }
+
+    private static void SetPropertyType(
+        OpenApiSchema schema,
+        string name,
+        JsonSchemaType type,
+        bool nullable)
+    {
+        if (schema.Properties is not null
+            && schema.Properties.TryGetValue(name, out var property)
+            && property is OpenApiSchema propertySchema)
+        {
+            propertySchema.Type = nullable ? type | JsonSchemaType.Null : type;
+        }
+    }
+
+    private static void DescribeProperty(OpenApiSchema schema, string name, string description)
+    {
+        if (schema.Properties is not null
+            && schema.Properties.TryGetValue(name, out var property)
+            && property is OpenApiSchema propertySchema)
+        {
+            propertySchema.Description = description;
+        }
+    }
+
+    private static void SetResponseDescription(OpenApiOperation operation, string statusCode, string description)
+    {
+        if (operation.Responses is not null
+            && operation.Responses.TryGetValue(statusCode, out var response)
+            && response is OpenApiResponse openApiResponse)
+        {
+            openApiResponse.Description = description;
+        }
     }
 
     private static void AddResponseHeader(

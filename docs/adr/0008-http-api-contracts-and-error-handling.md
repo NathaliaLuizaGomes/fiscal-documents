@@ -1,6 +1,6 @@
 # ADR 0008: Fundação HTTP, contratos REST e tratamento de erros
 
-- **Status:** Aceito; fundação HTTP implementada nas Fases 6A/6A.1, ingestão na Fase 6B, consultas na Fase 6C e operações administrativas na Fase 6D (aguardando revisão da fase).
+- **Status:** Aceito; fundação HTTP implementada nas Fases 6A/6A.1, ingestão na Fase 6B, consultas na Fase 6C e operações administrativas na Fase 6D (aprovada e consolidada). A documentação da Fase 6E aguarda revisão.
 - **Data:** 2026-12-22
 
 ## Contexto
@@ -108,7 +108,7 @@ SQL, XML, stack traces, connection strings, credenciais, identificadores fiscais
 
 Swagger UI é disponibilizado somente em `Development`, usando `Swashbuckle.AspNetCore` 11.0.1. O grafo restaurado inclui `Swashbuckle.AspNetCore.Swagger`, `SwaggerGen` e `SwaggerUI` 11.0.1, `Microsoft.OpenApi` 3.11.0 e `Microsoft.Extensions.ApiDescription.Server` 10.0.0; a API compila com o namespace OpenAPI correspondente. `Microsoft.AspNetCore.Mvc.Testing` 10.0.16 é dependência exclusiva de IntegrationTests para `WebApplicationFactory` e traz `Microsoft.AspNetCore.TestHost`, `Microsoft.Extensions.DependencyModel` e `Microsoft.Extensions.Hosting` 10.0.16. Os pacotes diretos e `Microsoft.OpenApi` declaram MIT nos manifests NuGet. As versões são gerenciadas por Central Package Management e a auditoria NuGet atual não encontrou vulnerabilidades conhecidas. Filtros de operação descrevem ingestão, consultas e operações administrativas, incluindo policy `FiscalDocuments.Write`, campos e imutabilidade do PUT, ETag/`If-Match`, status e headers de cache.
 
-O documento OpenAPI declara API Key no header `X-Api-Key` e um security requirement para operações protegidas. O botão Authorize permite uso temporário no Swagger UI; `PersistAuthorization` permanece desativado. A credencial continua acessível ao contexto da página enquanto usada. Os filtros de operação documentam multipart de ingestão, parâmetros de consulta, semântica, status, ETag e `Cache-Control: no-store`. Os health checks são explicitamente anônimos e não têm autenticação no endpoint; nesta fundação eles não aparecem como operações de negócio no documento OpenAPI.
+O documento OpenAPI declara API Key no header `X-Api-Key` e um security requirement global para operações protegidas. O botão Authorize permite uso temporário no Swagger UI; `PersistAuthorization` permanece desativado. A credencial continua acessível ao contexto da página enquanto usada. Os filtros documentam multipart de ingestão, parâmetros, respostas, ETag e `Cache-Control: no-store`; os schemas descrevem os DTOs sem expor conteúdo XML ou campos internos. Um filtro de documento inclui explicitamente `GET /health/live` e `GET /health/ready`, com segurança vazia por operação para refletir o acesso anônimo existente. O Swagger UI e o JSON OpenAPI só são servidos em `Development`.
 
 ### Testes e limites de segurança
 
@@ -122,13 +122,15 @@ Swagger ou documentação de uso interno não substituem autorização. Ambiente
 
 A API centraliza composição, erros e saúde sem mover regras da Application ou acoplar o host HTTP ao broker. A ingestão mantém o multipart limitado e a Outbox transacional sem publicar na requisição. PUT/DELETE reutilizam os casos de uso e a versão persistida, preservando a separação de dados cadastrais atuais, XML e resumo original. O readiness evita declarar uma API utilizável quando o banco está conectado, mas as migrations/tabelas necessárias não estão disponíveis.
 
-O processo da API requer conexão PostgreSQL e duas chaves distintas desde a inicialização. A API ainda não configura TLS ou identidade individual; a credencial compartilhada não fornece responsabilização pessoal nem torna o serviço pronto para exposição irrestrita à internet. A revisão final da documentação Swagger permanece no roadmap da Fase 6E; validação HTTP real com Kestrel permanece na Fase 6F.
+O processo da API requer conexão PostgreSQL e duas chaves distintas desde a inicialização. A API ainda não configura TLS ou identidade individual; a credencial compartilhada não fornece responsabilização pessoal nem torna o serviço pronto para exposição irrestrita à internet. A revisão de Swagger/OpenAPI e do guia de uso está na Fase 6E, aguardando aprovação; validação HTTP real com Kestrel permanece na Fase 6F.
 
 ## Histórico
 
 O ADR 0001 antecipava `PUT /api/documents/{id}`. Nesta decisão foi aprovada a adoção de `/api/v1/fiscal-documents/{id}` e versionamento por rota; o contexto anterior permanece no ADR 0001.
 
 Na Fase 6D, PUT/DELETE foram conectados aos Commands existentes com policy administrativa explícita, ETag obrigatório, DTO de PUT estrito, resposta sem cache e documentação Swagger/README. `TimestampNotIncreasing` foi aprovado como 500 sanitizado genérico, sem classificação de indisponibilidade transitória. Não houve alteração de schema, migrations ou dependências.
+
+Na Fase 6E, o OpenAPI passou a incluir os dois health checks anônimos, tags explícitas, descrição de schemas e respostas, exemplos sintéticos e distinção entre propriedades obrigatórias não nulas e propriedades nullable no PUT. O README foi atualizado com inventário de rotas e fluxo HTTP reproduzível. A fase permanece em revisão; limites de transporte, Kestrel real e cancelamento físico continuam reservados à Fase 6F.
 
 ## Referências
 

@@ -24,6 +24,9 @@ public sealed class FiscalDocumentQueryOperationFilter : IOperationFilter
         if (string.Equals(path, "api/v1/fiscal-documents", StringComparison.OrdinalIgnoreCase)
             && string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
         {
+            operation.Tags ??= new HashSet<OpenApiTagReference>();
+            operation.Tags.Clear();
+            operation.Tags.Add(new OpenApiTagReference("Fiscal Documents"));
             DescribeList(operation);
             return;
         }
@@ -31,6 +34,9 @@ public sealed class FiscalDocumentQueryOperationFilter : IOperationFilter
         if (string.Equals(path, "api/v1/fiscal-documents/{id}", StringComparison.OrdinalIgnoreCase)
             && string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
         {
+            operation.Tags ??= new HashSet<OpenApiTagReference>();
+            operation.Tags.Clear();
+            operation.Tags.Add(new OpenApiTagReference("Fiscal Documents"));
             DescribeDetails(operation);
         }
     }
@@ -40,16 +46,27 @@ public sealed class FiscalDocumentQueryOperationFilter : IOperationFilter
         operation.Summary = "Lista documentos fiscais.";
         operation.Description =
             "Requer a política `FiscalDocuments.Read` e API Key de perfil operacional ou administrativo. " +
-            "Filtros podem ser combinados. A ordenação é por emissão descendente e ID ascendente; " +
+            "`pageNumber` começa em 1 (padrão 1); `pageSize` tem padrão 20 e máximo 100. " +
+            "`issuedFrom` é inclusivo e `issuedBefore` exclusivo; ambos exigem ISO 8601 com offset " +
+            "explícito e são comparados pelo instante UTC. `taxId` é comparação exata com emitente ou " +
+            "destinatário e não valida CNPJ; `stateCode` é normalizado para UF maiúscula; `type` aceita " +
+            "`NFe`, `CTe` ou `NFSe`, sem distinção entre maiúsculas e minúsculas. Filtros podem ser combinados. " +
+            "A ordenação é por emissão descendente e ID ascendente; " +
             "paginação e filtros são executados no banco, sem carregar o XML. `totalCount` e a página " +
             "são consultas separadas e podem divergir sob concorrência. A resposta contém os campos " +
             "`id`, `type`, `stateCode`, `issuedAt` e `totalAmount` e reflete dados cadastrais atuais; " +
-            "a listagem omite identificadores fiscais do emitente e destinatário. " +
-            "Um `taxId` pode representar CPF/CNPJ conforme os dados cadastrados, mas não é um validador " +
-            "de CNPJ. Documentos sem UF, como alguns perfis de NFS-e, não correspondem a filtro de UF. " +
-            "Exemplo sintético: `type=NFe&stateCode=SP&pageNumber=1&pageSize=20`.";
+            "a listagem omite identificadores fiscais do emitente e destinatário. Páginas válidas sem " +
+            "resultados retornam 200 com `items: []`. Documentos sem UF, como o perfil atual de NFS-e, " +
+            "não correspondem a filtro de UF. Exemplo sintético: `type=NFe&stateCode=SP&pageNumber=1&pageSize=20`. " +
+            "Resposta sintética: `{\"items\":[{\"id\":\"00000000-0000-4000-8000-000000000001\"," +
+            "\"type\":\"NFe\",\"stateCode\":\"SP\",\"issuedAt\":\"2025-01-02T10:30:00-03:00\"," +
+            "\"totalAmount\":123.45}],\"totalCount\":1,\"pageNumber\":1,\"pageSize\":20,\"totalPages\":1}`.";
         DescribeParameters(operation, ListParameterDescriptions);
         AddResponseHeader(operation, "200", "Cache-Control", "no-store; a resposta contém dados fiscais.");
+        SetResponseDescription(operation, "400", "Parâmetros inválidos ou combinação temporal inválida.");
+        SetResponseDescription(operation, "401", "API Key ausente ou inválida.");
+        SetResponseDescription(operation, "403", "Identidade autenticada sem a policy FiscalDocuments.Read.");
+        SetResponseDescription(operation, "500", "Falha inesperada; Problem Details não revela detalhes internos.");
     }
 
     private static void DescribeDetails(OpenApiOperation operation)
@@ -58,13 +75,16 @@ public sealed class FiscalDocumentQueryOperationFilter : IOperationFilter
         operation.Description =
             "Requer a política `FiscalDocuments.Read` e API Key de perfil operacional ou administrativo. " +
             "A resposta não inclui XML original, hash, identidade fiscal interna, versão de concorrência " +
-            "ou histórico de auditoria. O ETag forte contém a versão opaca de concorrência já utilizada " +
-            "pela persistência; pode ser usado futuramente como precondição, mas esta operação não " +
-            "implementa `If-Match` nem cache condicional. Os campos são `id`, `type`, `issuerTaxId`, " +
+            "ou histórico de auditoria. Obtenha o ETag forte desta resposta antes de executar PUT ou DELETE " +
+            "com `If-Match`; uma atualização bem-sucedida retorna um ETag novo. Os campos são `id`, `type`, `issuerTaxId`, " +
             "`recipientTaxId`, `stateCode`, `issuedAt`, `totalAmount`, `description`, `createdAt` e " +
             "`updatedAt`. Exemplo de rota com UUID sintético: " +
             "`/api/v1/fiscal-documents/00000000-0000-4000-8000-000000000001`. " +
-            "As respostas incluem `Cache-Control: no-store`.";
+            "As respostas incluem `Cache-Control: no-store`. Resposta sintética: " +
+            "`{\"id\":\"00000000-0000-4000-8000-000000000001\",\"type\":\"NFe\"," +
+            "\"issuerTaxId\":\"00000000000000\",\"recipientTaxId\":null,\"stateCode\":\"SP\"," +
+            "\"issuedAt\":\"2025-01-02T10:30:00-03:00\",\"totalAmount\":123.45," +
+            "\"description\":null,\"createdAt\":\"2025-01-02T13:30:00Z\",\"updatedAt\":null}`.";
         if (operation.Parameters is not null)
         {
             foreach (var parameter in operation.Parameters)
@@ -83,6 +103,11 @@ public sealed class FiscalDocumentQueryOperationFilter : IOperationFilter
 
         AddResponseHeader(operation, "200", "ETag", "ETag forte, entre aspas, derivado da versão opaca de concorrência.");
         AddResponseHeader(operation, "200", "Cache-Control", "no-store; a resposta contém dados fiscais.");
+        SetResponseDescription(operation, "400", "UUID inválido ou vazio.");
+        SetResponseDescription(operation, "401", "API Key ausente ou inválida.");
+        SetResponseDescription(operation, "403", "Identidade autenticada sem a policy FiscalDocuments.Read.");
+        SetResponseDescription(operation, "404", "Documento inexistente.");
+        SetResponseDescription(operation, "500", "Falha inesperada; Problem Details não revela detalhes internos.");
     }
 
     private static void DescribeParameters(
@@ -130,5 +155,15 @@ public sealed class FiscalDocumentQueryOperationFilter : IOperationFilter
             Description = description,
             Schema = new OpenApiSchema { Type = JsonSchemaType.String }
         };
+    }
+
+    private static void SetResponseDescription(OpenApiOperation operation, string statusCode, string description)
+    {
+        if (operation.Responses is not null
+            && operation.Responses.TryGetValue(statusCode, out var response)
+            && response is OpenApiResponse openApiResponse)
+        {
+            openApiResponse.Description = description;
+        }
     }
 }

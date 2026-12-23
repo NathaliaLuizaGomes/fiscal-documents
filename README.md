@@ -19,6 +19,14 @@ As versões de SDK e os manifests das imagens foram verificados, mas a execuçã
 
 As imagens oficiais selecionadas são `postgres:17.12-bookworm` e `rabbitmq:4.4.2-management-alpine`. Os manifests dessas tags incluem `linux/amd64` e `linux/arm64/v8`; o Compose não fixa uma arquitetura. Essa compatibilidade foi confirmada pela inspeção dos manifests do registry em 2026-12-21. Isso não equivale a uma execução testada em cada plataforma.
 
+## Arquitetura e fluxo de processamento
+
+A solução aplica Clean Architecture de forma pragmática: Domain mantém as regras e invariantes; Application coordena os casos de uso com MediatR; Infrastructure implementa PostgreSQL, EF Core, processamento XML e mensageria; API e Worker são composition roots independentes. Controllers e consumidores delegam operações à Application. O processamento XML usa estratégias específicas para NFe, CTe e NFS-e nacional.
+
+Fluxo principal: `HTTP → Application → PostgreSQL + Transactional Outbox → Dispatcher → RabbitMQ → Consumer → Transactional Inbox + resumo`. Documento, conteúdo XML e evento Outbox são persistidos atomicamente; o Dispatcher publica fora da transação do banco, com leasing, retries e quarentena para eventos inválidos. O Consumer confirma a mensagem somente após persistir Inbox e resumo; a deduplicação é idempotente. A entrega é at-least-once, não exactly-once: falhas após confirmação do broker podem produzir duplicatas, tratadas pelo consumidor.
+
+O resumo representa o XML original e não é alterado por correções administrativas. Atualizações usam concorrência otimista com ETag/`If-Match`; exclusão remove o documento, conteúdo associado e eventos ainda pendentes, sem revogar mensagens já publicadas. O Dispatcher e o Consumer são opt-in no Worker; a API não executa o Dispatcher.
+
 ## Configuração e execução local
 
 Crie `.env` a partir do exemplo somente se o arquivo ainda não existir.
@@ -39,11 +47,13 @@ if (-not (Test-Path -LiteralPath .env)) {
 
 Se `.env` já existir, não o sobrescreva. Edite-o localmente e substitua os placeholders por senhas fortes, aleatórias e diferentes, por exemplo, geradas por um gerenciador de senhas. O arquivo contém credenciais locais e não deve ser versionado.
 
-## API REST — ingestão e consultas (Fases 6A, 6A.1, 6B e 6C)
+## API REST — ingestão, consultas e administração (Fases 6A–6D)
 
 A API registra `AddApplication()` e `AddInfrastructure()` usando `ConnectionStrings__FiscalDocuments`, fornecida pelo ambiente. Ela não carrega `.env` diretamente, não aplica migrations no startup e não registra Publisher, Dispatcher ou Consumer. O PostgreSQL precisa estar acessível; `/health/ready` retorna indisponível se houver migrations pendentes ou faltar alguma tabela esperada. A prontidão não depende do RabbitMQ.
 
-Estão disponíveis `GET /health/live`, `GET /health/ready`, `POST /api/v1/fiscal-documents`, `GET /api/v1/fiscal-documents`, `GET /api/v1/fiscal-documents/{id}`, `PUT /api/v1/fiscal-documents/{id}` e `DELETE /api/v1/fiscal-documents/{id}`; Swagger UI fica em `/swagger` somente no ambiente `Development`. A API exige configuração válida de duas API Keys distintas antes de iniciar. Ingestão e leitura aplicam explicitamente `FiscalDocuments.Ingest` e `FiscalDocuments.Read`; PUT e DELETE aplicam explicitamente `FiscalDocuments.Write`, disponível somente ao perfil administrativo. Health checks são anônimos. Liveness não acessa dependências e as respostas de health check não divulgam detalhes do banco.
+Estão disponíveis `GET /health/live`, `GET /health/ready`, `POST /api/v1/fiscal-documents`, `GET /api/v1/fiscal-documents`, `GET /api/v1/fiscal-documents/{id}`, `PUT /api/v1/fiscal-documents/{id}` e `DELETE /api/v1/fiscal-documents/{id}`. Não há endpoint para download do XML ou consulta do resumo. Swagger UI em `/swagger` e o documento `/swagger/v1/swagger.json` ficam disponíveis somente no ambiente `Development`. A API exige configuração válida de duas API Keys distintas antes de iniciar. Ingestão e leitura aplicam explicitamente `FiscalDocuments.Ingest` e `FiscalDocuments.Read`; PUT e DELETE aplicam explicitamente `FiscalDocuments.Write`, disponível somente ao perfil administrativo. Health checks são anônimos. Liveness não acessa dependências e as respostas de health check não divulgam detalhes do banco.
+
+O OpenAPI v1 agrupa operações nas tags **Fiscal Documents** e **Health**, documenta `X-Api-Key` nas operações protegidas e deixa os health checks anônimos. Health checks são documentados para GET; o `MapHealthChecks` atual não restringe outros verbos HTTP, e um teste com `WebApplicationFactory` confirma que POST também é atendido. O Swagger UI não persiste autorização. Readiness verifica PostgreSQL e o estado do schema/migrations, mas não consulta RabbitMQ nem garante que todas as operações estejam disponíveis.
 
 Configure a connection string externamente com valores locais autorizados e execute:
 
@@ -159,6 +169,8 @@ curl --fail-with-body -i 'http://localhost:5112/api/v1/fiscal-documents/<uuid>' 
 
 Valores inválidos retornam Problem Details sanitizado sem ecoar o conteúdo recebido. A aplicação não registra query strings nos logs informativos padrão; proxies, gateways e infraestrutura externa também precisam ser configurados para não registrar identificadores fiscais ou credenciais. O filtro `taxId` não é validação fiscal e a API não declara conformidade integral com a LGPD. Os dados das consultas refletem o cadastro administrativo atual; o resumo assíncrono continua baseado no documento original.
 
+Para operações condicionais, consulte o documento individual, copie seu ETag forte e envie-o em `If-Match` no PUT ou DELETE. Um PUT bem-sucedido retorna o novo ETag; use-o no DELETE ou consulte novamente após um `412 Precondition Failed`. A API exige uma única tag forte: ausência retorna `428`; sintaxe malformada retorna `400`; tag fraca ou versão desatualizada retorna `412`; documento inexistente retorna `404` quando ID e precondição são válidos. `*` e listas são formas válidas de HTTP, mas não são suportadas por este contrato. O header vazio é normalizado como ausente pelo TestServer; sua validação com Kestrel real permanece na Fase 6F.
+
 No Swagger de Development, use **Authorize** e informe a chave temporariamente. A autorização não é persistida pelo Swagger UI, mas permanece acessível ao contexto JavaScript da página enquanto estiver em uso. Não use Swagger em conexão HTTP não confiável. Ambientes reais exigem HTTPS, rotação e gestão segura de segredos, controles de rede e monitoramento. Um repositório público não significa que a aplicação esteja publicamente acessível: esta implementação não fornece identidade individual, não torna a API pronta para exposição irrestrita à internet e não representa declaração de conformidade integral com a LGPD.
 
 ### Atualização administrativa e exclusão — Fase 6D
@@ -170,7 +182,7 @@ Exemplo sintético:
 ```bash
 curl --fail-with-body -X PUT 'http://localhost:5112/api/v1/fiscal-documents/<uuid>' \
   -H 'X-Api-Key: <administrative-api-key>' \
-  -H 'If-Match: "<strong-etag-from-get>"' \
+  -H 'If-Match: <strong-etag-from-get>' \
   -H 'Content-Type: application/json' \
   --data '{"issuerTaxId":"00000000000000","issuedAt":"2025-01-02T10:30:00-03:00","recipientTaxId":null,"stateCode":"SP","totalAmount":125.50,"description":"Correção cadastral sintética","reason":"Chamado sintético 123"}'
 ```
@@ -180,7 +192,7 @@ PowerShell:
 ```powershell
 curl.exe --fail-with-body -X PUT 'http://localhost:5112/api/v1/fiscal-documents/<uuid>' `
   -H 'X-Api-Key: <administrative-api-key>' `
-  -H 'If-Match: "<strong-etag-from-get>"' `
+  -H 'If-Match: <strong-etag-from-get>' `
   -H 'Content-Type: application/json' `
   --data '{"issuerTaxId":"00000000000000","issuedAt":"2025-01-02T10:30:00-03:00","recipientTaxId":null,"stateCode":"SP","totalAmount":125.50,"description":"Correção cadastral sintética","reason":"Chamado sintético 123"}'
 ```
@@ -192,6 +204,30 @@ PUT retorna `200` com a representação cadastral atualizada, novo ETag e `Cache
 Para ambos os endpoints: `400` para UUID inválido, JSON incompleto/inválido, header malformado ou formas válidas não suportadas (wildcard/lista de ETags); `401` para credencial ausente/inválida; `403` para perfil operacional; `404` para documento inexistente; `412` para ETag fraco ou desatualizado; `428` quando `If-Match` está ausente; `500` sanitizado para falha inesperada. Um campo `If-Match` vazio é recusado; se o servidor HTTP o normalizar como ausente, recebe 428. O `TestServer` usado pela suíte aplica essa normalização; o comportamento do header vazio na linha de transporte do Kestrel permanece para a validação da Fase 6F. `TimestampNotIncreasing` também retorna `500` genérico, sem `Retry-After`: não há evidência suficiente para classificá-lo como indisponibilidade transitória recuperável. O controle efetivo ocorre atomicamente na persistência; a API não usa ContentHash como versão.
 
 As respostas administrativas e fiscais usam `Cache-Control: no-store`. O sistema não registra justificativas, XML, chaves ou identificadores fiscais completos. A auditoria identifica o perfil configurado, não uma pessoa; controles adicionais de produção e avaliação LGPD continuam necessários. O Swagger de Development documenta policies, precondições, campos, imutabilidade, exemplos e respostas, mas não torna a API apropriada para exposição irrestrita à internet.
+
+### Fluxo HTTP completo com XML sintético
+
+Execute na raiz do repositório, com a API em `Development` e migrations aplicadas. Substitua `<base-url>`, `<operational-api-key>`, `<administrative-api-key>`, `<document-id>`, `<strong-etag-from-get>` e `<strong-etag-from-updated-get>` pelos valores do seu ambiente e pelas respostas recebidas. Copie o valor completo do ETag, incluindo as aspas, para o header `If-Match`. Os exemplos usam `samples/xml/nfe/nfe.xml`; para CTe ou NFS-e, use respectivamente `samples/xml/cte/cte.xml` ou `samples/xml/nfse/nfse-nacional.xml`. Em PowerShell, use `curl.exe` no lugar de `curl`.
+
+```bash
+curl --fail-with-body '<base-url>/health/live'
+curl --fail-with-body '<base-url>/health/ready'
+
+curl --fail-with-body -i -X POST '<base-url>/api/v1/fiscal-documents' -H 'X-Api-Key: <operational-api-key>' -F 'file=@samples/xml/nfe/nfe.xml;type=application/xml'
+curl --fail-with-body -i -X POST '<base-url>/api/v1/fiscal-documents' -H 'X-Api-Key: <operational-api-key>' -F 'file=@samples/xml/nfe/nfe.xml;type=application/xml'
+
+curl --fail-with-body '<base-url>/api/v1/fiscal-documents?pageNumber=1&pageSize=20' -H 'X-Api-Key: <operational-api-key>'
+curl --fail-with-body '<base-url>/api/v1/fiscal-documents?type=NFe&stateCode=SP&taxId=00000000000000' -H 'X-Api-Key: <operational-api-key>'
+curl --fail-with-body -i '<base-url>/api/v1/fiscal-documents/<document-id>' -H 'X-Api-Key: <operational-api-key>'
+
+curl --fail-with-body -i -X PUT '<base-url>/api/v1/fiscal-documents/<document-id>' -H 'X-Api-Key: <administrative-api-key>' -H 'If-Match: <strong-etag-from-get>' -H 'Content-Type: application/json' --data '{"issuerTaxId":"00000000000000","issuedAt":"2025-01-02T10:30:00-03:00","recipientTaxId":null,"stateCode":"SP","totalAmount":125.50,"description":"Correção cadastral sintética","reason":"Chamado sintético 123"}'
+curl --fail-with-body -i '<base-url>/api/v1/fiscal-documents/<document-id>' -H 'X-Api-Key: <operational-api-key>'
+
+curl --fail-with-body -i -X DELETE '<base-url>/api/v1/fiscal-documents/<document-id>' -H 'X-Api-Key: <administrative-api-key>' -H 'If-Match: <strong-etag-from-updated-get>'
+curl -sS -o /dev/null -w '%{http_code}\n' '<base-url>/api/v1/fiscal-documents/<document-id>' -H 'X-Api-Key: <operational-api-key>'
+```
+
+O primeiro POST retorna `201` e `Location`; o reenvio idêntico retorna `200` com o mesmo ID. Copie o ID e ETag da resposta GET para o PUT e o ETag novo da resposta atualizada para o DELETE. O último comando deve imprimir `404`. As chaves operacionais bastam para ingestão/leitura; PUT e DELETE exigem a chave administrativa. Os dois health checks são anônimos. Esses comandos são exemplos documentados, não uma execução de `curl`; fluxos equivalentes são exercitados pelos testes HTTP com `HttpClient` e PostgreSQL descartável.
 
 ### Quick Start: migrations locais
 
@@ -296,7 +332,7 @@ NACK e perda ou timeout após início do envio são cobertos por simulações, n
 
 O timeout de encerramento do host não limita as operações de limpeza assíncronas do cliente RabbitMQ existente. Se a limpeza do canal/conexão travar, o encerramento do processo poderá ultrapassar `OutboxDispatcher:ShutdownTimeout`; esta limitação não impede a recuperação dos eventos pelo lease, mas não há garantia de shutdown dentro desse prazo.
 
-A Application exige um ator válido para excluir documentos. Autenticação e autorização concretas ainda deverão ser implementadas na API. As auditorias de atualizações anteriores são preservadas, mas não existe auditoria durável específica de exclusão: sua ausência é uma decisão de escopo, pois o enunciado não a exige. Essa auditoria poderá ser considerada como melhoria futura.
+A Application exige um ator válido para excluir documentos; a API obtém esse ator da identidade autenticada atribuída pelo servidor e aplica a policy administrativa. A API Key compartilhada identifica o perfil/cliente, não uma pessoa. As auditorias de atualizações anteriores são preservadas, mas não existe auditoria durável específica de exclusão: sua ausência é uma decisão de escopo, pois o enunciado não a exige. Essa auditoria poderá ser considerada como melhoria futura.
 
 #### Consumer e Inbox transacional
 
@@ -331,11 +367,19 @@ Também é possível executar `docker compose down`: isso remove containers e a 
 
 A Fase 5D validou o pipeline assíncrono integrado. A Fase 5D.1 comprovou a reconexão RabbitMQ e a recuperação após indisponibilidade de conectividade PostgreSQL mantendo cada Worker ativo e o endpoint estável, sem alterações de produção, schema, contratos, dependências ou topologia. O teste de PostgreSQL por trigger continua sendo evidência separada de rollback transacional injetado. Esses testes não simulam crash físico, falha de disco ou perda permanente do broker. O descarte do publisher continua sem garantia de término dentro do `ShutdownTimeout`; a limpeza não é abandonada para simular cumprimento do prazo. Com prefetch 1, uma falha persistente ao confirmar a quarentena ainda pode bloquear uma instância do Consumer.
 
-A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks PostgreSQL, Swagger inicial e testes `WebApplicationFactory`. A Fase 6A.1 adicionou API Key, policies Read/Ingest/Write, fallback autenticado, health checks anônimos e integração Swagger. A Fase 6B implementou `POST /api/v1/fiscal-documents` com leitura multipart limitada, autorização explícita e persistência idempotente via Application. A Fase 6C implementou listagem paginada e consulta individual com filtros, ETag forte, política de leitura e resolução do `Location` da ingestão. A Fase 6D implementou PUT/DELETE administrativos com `If-Match`, política `FiscalDocuments.Write`, auditoria de correções e exclusão transacional; aguarda revisão antes da consolidação. Permanecem no roadmap: 6E revisão final de Swagger/documentação e contratos; 6F consolidação HTTP e validação com Kestrel real; avaliar a Demo UI; adicionar serviço dedicado de migrations ao Docker Compose; integrar API e Worker ao sucesso das migrations e aos health checks de infraestrutura; concluir Quick Start com `docker compose up --build`; validar o script PowerShell e um clone limpo; e concluir a revisão da entrega.
+A Fase 6A estabeleceu o composition root HTTP, Problem Details, health checks PostgreSQL, Swagger inicial e testes `WebApplicationFactory`. A Fase 6A.1 adicionou API Key, policies Read/Ingest/Write, fallback autenticado, health checks anônimos e integração Swagger. A Fase 6B implementou `POST /api/v1/fiscal-documents` com leitura multipart limitada, autorização explícita e persistência idempotente via Application. A Fase 6C implementou listagem paginada e consulta individual com filtros, ETag forte, política de leitura e resolução do `Location` da ingestão. A Fase 6D implementou PUT/DELETE administrativos com `If-Match`, policy `FiscalDocuments.Write`, auditoria de correções e exclusão transacional; foi revisada, aprovada e consolidada. A documentação/OpenAPI da Fase 6E está em revisão e aguarda aprovação antes da consolidação.
+
+Próximas fases, sem antecipar sua execução:
+
+- **6F — Consolidação HTTP:** validar com Kestrel real os limites de transporte, upload sem `Content-Length`, desconexão física e cancelamento, `If-Match` vazio, rejeições diretas do servidor HTTP e o fluxo HTTP completo integrado à mensageria.
+- **7 — Demo UI:** interface opcional de upload, somente após os requisitos obrigatórios.
+- **8 — Docker Compose completo:** serviço dedicado de migrations, coordenação de API/Worker com migrations e health checks de infraestrutura, Quick Start com `docker compose up --build` e validação do script PowerShell.
+- **9 — Testes de carga:** ingestão e consultas com métricas medidas e reproduzíveis; ainda sem benchmarks executados.
+- **10 — Entrega:** validação em clone limpo, documentação final e revisão da entrega.
 
 ### Roadmap de testes de carga
 
-Os testes de arquitetura NUnit já estão implementados. Após disponibilizar a API REST e validar a integração completa dos hosts, planejar testes de carga opcionais e executados sob demanda, separados da suíte convencional. NBomber é candidato, sujeito à avaliação de versão, licença e compatibilidade; k6 permanece uma alternativa. Cobrir ingestão, consultas por identificador, paginação e filtros, carga mista, ingestão concorrente de documentos distintos e duplicados, processamento assíncrono e recuperação de backlog. Registrar throughput, latências P50/P95/P99, taxa de erros e características reproduzíveis do ambiente; avaliar planos de execução PostgreSQL quando pertinente. Não fabrique métricas nem declare resultados sem execução real.
+Os testes de arquitetura NUnit já estão implementados; ainda não há benchmarks ou resultados de performance. Após validar a integração completa dos hosts, planejar testes de carga opcionais e executados sob demanda, separados da suíte convencional. NBomber é candidato, sujeito à avaliação de versão, licença e compatibilidade; k6 permanece uma alternativa. Cobrir ingestão, consultas por identificador, paginação e filtros, carga mista, ingestão concorrente de documentos distintos e duplicados, processamento assíncrono e recuperação de backlog. Registrar throughput, latências P50/P95/P99, taxa de erros e características reproduzíveis do ambiente; avaliar planos de execução PostgreSQL quando pertinente. Não fabrique métricas nem declare resultados sem execução real.
 
 ## Processamento XML
 
@@ -349,7 +393,7 @@ O processador da Infrastructure está integrado ao caso de uso de ingestão e di
 
 Para NFe e CTe, somente chaves de acesso com 44 dígitos ASCII são aceitas. Os [schemas oficiais NFe](https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=2ZYbFrRFKL8%3D) e [CTe](https://www.cte.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=2oAI3pZFSWk%3D) também permitem chaves alfanuméricas, cujo suporte depende de evolução futura do Domain e da persistência. Essa restrição é distinta dos identificadores fiscais administrativos, que continuam aceitando letras. Conforme o [schema nacional NFS-e 1.01](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/esquemas-xsd-v1.01-20260209.zip/@@download/file), o prestador pode ser informado somente por `cNaoNIF`; esse perfil não é suportado aqui e exige revisão futura do modelo e schema.
 
-Os exemplos em `samples/xml/nfe`, `samples/xml/cte` e `samples/xml/nfse` são sintéticos e poderão servir a testes futuros de Swagger e Demo UI. Demonstram apenas a estrutura mínima extraída: não são documentos completos validados por XSD, não contêm certificados reais e não representam autorização fiscal. Não há suporte genérico a layouts municipais, DPS isolada, RPS ou eventos.
+Os exemplos em `samples/xml/nfe/nfe.xml`, `samples/xml/cte/cte.xml` e `samples/xml/nfse/nfse-nacional.xml` são sintéticos, aceitos pelo processador atual e disponibilizados para testes da API. Demonstram apenas a estrutura mínima extraída: não são documentos completos validados por XSD, não têm assinatura digital necessariamente válida e não representam autorização ou autenticidade fiscal. Na NFS-e, `dhProc` é aproximação de `IssuedAt`. Não há suporte genérico a layouts municipais, DPS isolada, RPS ou eventos.
 
 A leitura proíbe DTD e resolução externa, limita caracteres, profundidade e quantidade de nós e preserva os bytes originais. A Application limita a entrada a 5 MiB por padrão. O processamento valida XML bem-formado e estrutura mínima, mas não valida integralmente o XSD, regras fiscais, assinaturas ou autenticidade. Mapeamento, fontes, limites e demais restrições estão no [ADR 0004](docs/adr/0004-secure-fiscal-xml-processing.md).
 
